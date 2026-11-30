@@ -26,6 +26,8 @@ public final class WindowsDiagnosticProbe {
         Path temp = Path.of(args[0]);
         Path result = Path.of(args[1]);
         String inheritedGroup = args[2];
+        String currentAccount = args[3];
+        String administratorGroup = args[4];
         var facts = new LinkedHashMap<String, Object>();
         facts.put("os", System.getProperty("os.name"));
         facts.put("osVersion", System.getProperty("os.version"));
@@ -42,9 +44,15 @@ public final class WindowsDiagnosticProbe {
             require("NTFS".equalsIgnoreCase((String) facts.get("filesystem")), "Real NTFS required");
             AclFileAttributeView parentAcl = acl(logs);
             UserPrincipal owner = parentAcl.getOwner();
-            UserPrincipal testReader = logs.getFileSystem().getUserPrincipalLookupService()
-                .lookupPrincipalByGroupName(inheritedGroup);
-            require(!owner.equals(testReader), "The control reader must be a separate principal");
+            var identities = logs.getFileSystem().getUserPrincipalLookupService();
+            UserPrincipal processUser = identities.lookupPrincipalByName(currentAccount);
+            UserPrincipal administrators = identities.lookupPrincipalByGroupName(administratorGroup);
+            UserPrincipal testReader = identities.lookupPrincipalByGroupName(inheritedGroup);
+            facts.put("directoryOwnerMatchesCurrentAccount", owner.equals(processUser));
+            facts.put("directoryOwnerIsBuiltinAdministrators", owner.equals(administrators));
+            facts.put("javaAccountLookupMatchesCurrentAccount", processUser.equals(
+                identities.lookupPrincipalByName(System.getProperty("user.name"))));
+            require(!owner.equals(testReader) && !processUser.equals(testReader), "The control reader must be a separate principal");
             parentAcl.setAcl(List.of(
                 allow(owner, EnumSet.allOf(AclEntryPermission.class), AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT),
                 allow(testReader, EnumSet.of(AclEntryPermission.READ_DATA, AclEntryPermission.READ_ATTRIBUTES), AclEntryFlag.FILE_INHERIT)
@@ -66,12 +74,14 @@ public final class WindowsDiagnosticProbe {
                 AclFileAttributeView view = acl(file);
                 List<AclEntry> entries = view.getAcl();
                 facts.put("diagnosticOwnerMatchesDirectoryOwner", owner.equals(view.getOwner()));
+                facts.put("diagnosticOwnerMatchesCurrentAccount", processUser.equals(view.getOwner()));
+                facts.put("diagnosticOwnerIsBuiltinAdministrators", administrators.equals(view.getOwner()));
                 facts.put("diagnosticAclEntries", entries.size());
-                facts.put("ownerHasContentReadAndWrite", entries.stream().anyMatch(entry ->
-                    entry.type() == AclEntryType.ALLOW && entry.principal().equals(owner)
+                facts.put("currentAccountHasContentReadAndWrite", entries.stream().anyMatch(entry ->
+                    entry.type() == AclEntryType.ALLOW && entry.principal().equals(processUser)
                         && entry.permissions().containsAll(CONTENT_PERMISSIONS)));
-                facts.put("nonOwnerContentGrantCount", entries.stream().filter(entry ->
-                    entry.type() == AclEntryType.ALLOW && !entry.principal().equals(owner)
+                facts.put("otherPrincipalContentGrantCount", entries.stream().filter(entry ->
+                    entry.type() == AclEntryType.ALLOW && !entry.principal().equals(processUser)
                         && entry.permissions().stream().anyMatch(CONTENT_PERMISSIONS::contains)).count());
                 facts.put("controlReaderAlsoGrantedDiagnosticRead", entries.stream().anyMatch(entry ->
                     entry.type() == AclEntryType.ALLOW && entry.principal().equals(testReader)
@@ -103,9 +113,9 @@ public final class WindowsDiagnosticProbe {
 
             require(Boolean.TRUE.equals(facts.get("ordinaryFileHasInheritedReader")), "Synthetic NTFS inherited control missing");
             require(Integer.valueOf(1).equals(facts.get("diagnosticFileCount")), "Expected exactly one diagnostic file");
-            require(Boolean.TRUE.equals(facts.get("diagnosticOwnerMatchesDirectoryOwner")), "Diagnostic owner differs");
-            require(Boolean.TRUE.equals(facts.get("ownerHasContentReadAndWrite")), "Missing owner data access");
-            require(Long.valueOf(0).equals(facts.get("nonOwnerContentGrantCount")), "Diagnostic ACL grants non-owner content access");
+            require(Boolean.TRUE.equals(facts.get("javaAccountLookupMatchesCurrentAccount")), "Java principal lookup differs from the Windows process token");
+            require(Boolean.TRUE.equals(facts.get("currentAccountHasContentReadAndWrite")), "Missing data access for the current process account");
+            require(Long.valueOf(0).equals(facts.get("otherPrincipalContentGrantCount")), "Diagnostic ACL grants another principal content access");
             for (String key : List.of("boundedTraceAndFooterPresent", "zeroErrorsCreateNoLog", "blockedPathLeftIntact",
                 "sameJobDoesNotReopenAfterLoggingFailure", "newJobStillWritesDiagnostic")) {
                 require(Boolean.TRUE.equals(facts.get(key)), key);

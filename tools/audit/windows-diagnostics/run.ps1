@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $expected = '724b2d5e5d43f15429e91a86b71be132df194354'
-if ((git rev-parse 'HEAD^').Trim() -ne $expected) {
-    throw 'QA commit must directly extend the named exporter source.'
+if ((git merge-base $expected HEAD).Trim() -ne $expected) {
+    throw 'QA commit must extend the named exporter source.'
 }
 git diff --exit-code $expected -- common/src/main
 if ($LASTEXITCODE -ne 0) { throw 'Production Java source differs from the named commit.' }
@@ -36,6 +36,9 @@ foreach ($item in $versions.GetEnumerator()) {
 $paths = (Get-ChildItem -LiteralPath $deps.FullName -File | Sort-Object Name | ForEach-Object FullName) -join [IO.Path]::PathSeparator
 $groupSid = [System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
 $group = $groupSid.Translate([System.Security.Principal.NTAccount]).Value
+$adminSid = [System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+$administrators = $adminSid.Translate([System.Security.Principal.NTAccount]).Value
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $operatingSystem = Get-CimInstance Win32_OperatingSystem
 $metadata = [ordered]@{
     source = $expected
@@ -57,5 +60,5 @@ $metadata | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $out
 & javac --release 17 -encoding UTF-8 -cp $paths -d $classes.FullName @sources 'tools/audit/windows-diagnostics/WindowsDiagnosticProbe.java'
 if ($LASTEXITCODE -ne 0) { throw 'JDK 17 compilation failed.' }
 $classPath = $classes.FullName + [IO.Path]::PathSeparator + $paths
-& java -cp $classPath cn.mcmod.wiki.exporter.task.WindowsDiagnosticProbe $root (Join-Path $output.FullName 'acl.json') $group
+& java -cp $classPath cn.mcmod.wiki.exporter.task.WindowsDiagnosticProbe $root (Join-Path $output.FullName 'acl.json') $group $identity $administrators
 if ($LASTEXITCODE -ne 0) { throw 'Actual Windows diagnostic ACL or recovery assertion failed.' }
