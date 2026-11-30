@@ -4,8 +4,12 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
+import cn.mcmod.wiki.exporter.util.ExportFiles;
+import cn.mcmod.wiki.exporter.util.ExportPaths;
+import cn.mcmod.wiki.exporter.util.JsonFiles;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.stream.JsonWriter;
 import dev.architectury.platform.Mod;
 import dev.architectury.platform.Platform;
 import net.minecraft.client.KeyMapping;
@@ -41,7 +45,11 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -96,15 +104,23 @@ public final class RegistryDataStage implements ExportStage {
         if (registry == null) {
             return StageResult.DONE;
         }
-        if (registry.captureNext()) {
+        if (registry.captureNext() || writeRegistry(context, registry)) {
             return StageResult.MORE_WORK;
-        }
-        writeRegistry(context, registry.name, registry.entries);
-        if (KEY_MAPPINGS.equals(registry.name)) {
-            context.report().addCount(ID, "key_mappings_excluded", registry.excluded);
         }
         registries.removeFirst();
         return registries.isEmpty() ? StageResult.DONE : StageResult.MORE_WORK;
+    }
+
+    @Override
+    public void discard() throws IOException {
+        RegistryDump<?> registry = registries.peekFirst();
+        try {
+            if (registry != null) {
+                registry.discard();
+            }
+        } finally {
+            registries.clear();
+        }
     }
 
     private static <T> List<Map.Entry<ResourceKey<T>, T>> sortedEntries(Registry<T> registry) {
@@ -471,14 +487,15 @@ public final class RegistryDataStage implements ExportStage {
         return property.getName(state.getValue(property));
     }
 
-    private static void writeRegistry(ExportContext context, String name, JsonArray data) throws IOException {
-        JsonObject root = new JsonObject();
-        root.addProperty("schema_version", "mcmods-registry/v1");
-        root.addProperty("registry", name);
-        root.addProperty("count", data.size());
-        root.add("entries", data);
-        context.writeJson("registries/" + name + ".json", root);
-        context.report().addCount(ID, name, data.size());
+    private static boolean writeRegistry(ExportContext context, RegistryDump<?> registry) throws IOException {
+        if (registry.writeNext(context.root())) {
+            return true;
+        }
+        context.report().addCount(ID, registry.name, registry.included);
+        if (KEY_MAPPINGS.equals(registry.name)) {
+            context.report().addCount(ID, "key_mappings_excluded", registry.excluded);
+        }
+        return false;
     }
 
     private record EntityEntry(ResourceLocation id, EntityType<?> type, List<ResourceLocation> spawnEggs) { }
@@ -487,9 +504,13 @@ public final class RegistryDataStage implements ExportStage {
         private final String name;
         private final Supplier<List<T>> source;
         private final Function<T, JsonObject> extract;
-        private final JsonArray entries = new JsonArray();
+        private final Deque<JsonObject> entries = new ArrayDeque<>();
         private Iterator<T> remaining;
+        private int included;
         private int excluded;
+        private ExportFiles.StagedWrite output;
+        private BufferedWriter stream;
+        private JsonWriter writer;
 
         RegistryDump(String name, Supplier<List<T>> source, Function<T, JsonObject> extract) {
             this.name = name;
@@ -509,9 +530,45 @@ public final class RegistryDataStage implements ExportStage {
             if (row == null) {
                 excluded++;
             } else {
-                entries.add(row);
+                entries.addLast(row);
+                included++;
             }
             return true;
+        }
+
+        boolean writeNext(Path root) throws IOException {
+            if (output == null) {
+                Path target = ExportPaths.safeResolve(root, "registries/" + name + ".json");
+                output = ExportFiles.stage(target);
+                stream = Files.newBufferedWriter(output.temporary(), StandardCharsets.UTF_8);
+                writer = JsonFiles.GSON.newJsonWriter(stream);
+                writer.beginObject();
+                writer.name("schema_version").value("mcmods-registry/v1");
+                writer.name("registry").value(name);
+                writer.name("count").value(included);
+                writer.name("entries").beginArray();
+                return true;
+            }
+            if (!entries.isEmpty()) {
+                JsonFiles.GSON.toJson(entries.removeFirst(), writer);
+                return true;
+            }
+            writer.endArray().endObject();
+            writer.close();
+            stream = null;
+            writer = null;
+            output.commit();
+            output = null;
+            return false;
+        }
+
+        void discard() throws IOException {
+            // A cancelled document is incomplete. Close its underlying stream directly.
+            try (ExportFiles.StagedWrite abandoned = output; BufferedWriter unclosed = stream) {
+                output = null;
+                stream = null;
+                writer = null;
+            }
         }
     }
 }

@@ -28,22 +28,47 @@ public final class ExportFiles {
     }
 
     public static void replace(Path file, WriteFile content) throws IOException {
+        try (StagedWrite staged = stage(file)) {
+            content.write(staged.temporary());
+            staged.commit();
+        }
+    }
+
+    public static StagedWrite stage(Path file) throws IOException {
         Files.createDirectories(file.getParent());
         Path temporary = Files.createTempFile(file.getParent(), TEMPORARY_PREFIX, TEMPORARY_SUFFIX);
-        try {
-            content.write(temporary);
+        return new StagedWrite(file, temporary);
+    }
+
+    public static final class StagedWrite implements AutoCloseable {
+        private final Path file;
+        private final Path temporary;
+        private boolean committed;
+
+        private StagedWrite(Path file, Path temporary) {
+            this.file = file;
+            this.temporary = temporary;
+        }
+
+        public Path temporary() {
+            return temporary;
+        }
+
+        /** Publish after the writer has closed successfully. */
+        public void commit() throws IOException {
             try {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException unsupported) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException | RuntimeException | Error failure) {
-            try {
+            committed = true;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (!committed) {
                 Files.deleteIfExists(temporary);
-            } catch (IOException cleanupFailure) {
-                failure.addSuppressed(cleanupFailure);
             }
-            throw failure;
         }
     }
 

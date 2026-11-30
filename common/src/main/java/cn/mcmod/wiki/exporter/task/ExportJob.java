@@ -114,6 +114,7 @@ final class ExportJob {
                     notify(Component.literal("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
                 }
             } catch (Throwable throwable) {
+                discardStage(stage, throwable);
                 ExportReport.rethrowFatal(throwable);
                 context.report().stageFailed(stage.id(), throwable);
                 notify(Component.literal("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
@@ -146,8 +147,25 @@ final class ExportJob {
 
     private void retainCancelledExport() {
         cancelled = true;
+        if (stageStarted) {
+            discardStage(stages.getFirst(), null);
+            stageStarted = false;
+        }
         context.report().finish(true);
         retainStaging();
+    }
+
+    private void discardStage(ExportStage stage, Throwable original) {
+        try {
+            stage.discard();
+        } catch (Throwable cleanupFailure) {
+            ExportReport.rethrowFatal(cleanupFailure);
+            if (original == null) {
+                context.report().error(stage.id(), "stage", cleanupFailure);
+            } else if (original != cleanupFailure) {
+                original.addSuppressed(cleanupFailure);
+            }
+        }
     }
 
     private void retainStaging() {
