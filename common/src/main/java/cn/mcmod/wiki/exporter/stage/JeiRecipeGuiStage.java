@@ -3,6 +3,7 @@ package cn.mcmod.wiki.exporter.stage;
 import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.render.OffscreenRenderer;
 import cn.mcmod.wiki.exporter.task.ExportContext;
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
@@ -456,12 +457,14 @@ public final class JeiRecipeGuiStage implements ExportStage {
         json.addProperty("type", typedIngredient.getType().getUid());
         try {
             json.addProperty("resource_location", helper.getResourceLocation(ingredient).toString());
-        } catch (Throwable throwable) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
             json.addProperty("resource_location_unavailable", true);
         }
         try {
             json.addProperty("unique_id", helper.getUniqueId(ingredient, UidContext.Recipe));
-        } catch (Throwable throwable) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
             json.addProperty("unique_id_unavailable", true);
         }
         long amount = helper.getAmount(ingredient);

@@ -8,6 +8,7 @@ import dev.architectury.platform.Platform;
 import net.minecraft.resources.ResourceLocation;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashSet;
@@ -37,7 +38,11 @@ public final class ExportReport {
         this.local = new LocalExportDiagnostics(logDirectory, staging, archiveName);
     }
 
-    static void rethrowFatal(Throwable throwable) {
+    /** Preserves fatal errors at optional export boundaries, including reflective mod calls. */
+    public static void rethrowFatal(Throwable throwable) {
+        if (throwable instanceof InvocationTargetException invocation) {
+            throwable = invocation.getCause();
+        }
         if (throwable instanceof VirtualMachineError fatal) {
             throw fatal;
         }

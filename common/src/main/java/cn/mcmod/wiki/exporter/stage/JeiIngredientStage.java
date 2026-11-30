@@ -3,6 +3,7 @@ package cn.mcmod.wiki.exporter.stage;
 import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.render.OffscreenRenderer;
 import cn.mcmod.wiki.exporter.task.ExportContext;
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
@@ -167,7 +168,8 @@ public final class JeiIngredientStage implements ExportStage {
         JsonArray tags = new JsonArray();
         try {
             helper.getTagStream(ingredient).sorted().forEach(tag -> tags.add(tag.toString()));
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
         }
         json.add("tags", tags);
 
@@ -258,10 +260,12 @@ public final class JeiIngredientStage implements ExportStage {
     private static String safeUniqueId(IIngredientHelper helper, Object ingredient) {
         try {
             return helper.getUniqueId(ingredient, UidContext.Recipe);
-        } catch (Throwable throwable) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
             try {
                 return helper.getResourceLocation(ingredient).toString();
-            } catch (Throwable ignored) {
+            } catch (Throwable fallbackFailure) {
+                ExportReport.rethrowFatal(fallbackFailure);
                 return String.valueOf(ingredient);
             }
         }

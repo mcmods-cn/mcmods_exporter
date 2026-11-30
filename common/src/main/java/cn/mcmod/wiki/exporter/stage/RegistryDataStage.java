@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportContext;
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import com.google.gson.JsonArray;
@@ -374,7 +375,8 @@ public final class RegistryDataStage implements ExportStage {
                     .filter(itemEntry -> {
                         try {
                             return animal.isFood(itemEntry.getValue().getDefaultInstance());
-                        } catch (Throwable ignored) {
+                        } catch (Throwable failure) {
+                            ExportReport.rethrowFatal(failure);
                             return false;
                         }
                     })

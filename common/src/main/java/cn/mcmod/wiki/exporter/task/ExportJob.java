@@ -222,7 +222,8 @@ final class ExportJob {
     private void notify(Component message) {
         try {
             notifier.accept(message);
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
         }
     }
 

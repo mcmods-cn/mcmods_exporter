@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportContext;
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -56,7 +57,8 @@ public final class CompatibilityStage extends OnceStage {
         try {
             Class<?> plugin = Class.forName("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin");
             return plugin.getMethod("runtime").invoke(null) != null;
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
             return false;
         }
     }

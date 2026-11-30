@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 
@@ -39,7 +40,8 @@ final class RecipeParameterExtractor {
             try {
                 Object value = method.invoke(recipe);
                 addScalar(result, snakeCase(method.getName().substring(3)), value);
-            } catch (Throwable ignored) {
+            } catch (Throwable failure) {
+                ExportReport.rethrowFatal(failure);
                 // Optional mod APIs are allowed to reject calls without a live machine.
             }
         }
