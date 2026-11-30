@@ -99,10 +99,10 @@ final class ExportPackage {
                     interrupted = true;
                 } catch (ExecutionException exception) {
                     Throwable cause = exception.getCause();
+                    ExportReport.rethrowFatal(cause);
                     if (cause instanceof IOException failure) {
                         throw failure;
                     }
-                    ExportReport.rethrowFatal(cause);
                     throw new IOException("Export filesystem task failed", cause);
                 }
             }

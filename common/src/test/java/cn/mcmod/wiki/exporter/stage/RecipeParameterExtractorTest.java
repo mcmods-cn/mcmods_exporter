@@ -3,6 +3,10 @@ package cn.mcmod.wiki.exporter.stage;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import java.io.Closeable;
+import java.io.IOException;
+import java.util.concurrent.Callable;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -45,6 +49,18 @@ class RecipeParameterExtractorTest {
         assertSame(failure, assertThrows(ThreadDeath.class, () -> RecipeParameterExtractor.extract(recipe)));
     }
 
+    @Test
+    void reflectedGetterCannotHideAFatalCloseFailureUnderAnIoError() {
+        InternalError failure = new InternalError("Fixture VM failure at close");
+        var recipe = new RecipeWithUnavailableEnergy(() -> {
+            try (Closeable reading = () -> { throw failure; }) {
+                throw new IOException("Could not read energy data");
+            }
+        });
+
+        assertSame(failure, assertThrows(InternalError.class, () -> RecipeParameterExtractor.extract(recipe)));
+    }
+
     public static final class ExampleRecipe {
         public int getEnergyRequired() { return 200; }
         public int getProcessingTime() { return 40; }
@@ -52,15 +68,14 @@ class RecipeParameterExtractorTest {
     }
 
     public static final class RecipeWithUnavailableEnergy {
-        private final Runnable rejectEnergy;
+        private final Callable<Integer> readEnergy;
 
-        RecipeWithUnavailableEnergy(Runnable rejectEnergy) {
-            this.rejectEnergy = rejectEnergy;
+        RecipeWithUnavailableEnergy(Callable<Integer> readEnergy) {
+            this.readEnergy = readEnergy;
         }
 
-        public int getEnergy() {
-            rejectEnergy.run();
-            return 0;
+        public int getEnergy() throws Exception {
+            return readEnergy.call();
         }
 
         public int getProcessingTime() {

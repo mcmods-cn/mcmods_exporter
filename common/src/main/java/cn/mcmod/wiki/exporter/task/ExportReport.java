@@ -38,8 +38,25 @@ public final class ExportReport {
         this.local = new LocalExportDiagnostics(logDirectory, staging, archiveName);
     }
 
-    /** Preserves fatal errors at optional export boundaries, including reflective mod calls. */
+    /** Preserves fatal JVM errors across reflection and resource cleanup. */
     public static void rethrowFatal(Throwable throwable) {
+        rethrowUnwrappedFatal(throwable);
+        if (throwable instanceof InvocationTargetException invocation) {
+            rethrowSuppressedFatal(invocation.getCause());
+        }
+        rethrowSuppressedFatal(throwable);
+    }
+
+    private static void rethrowSuppressedFatal(Throwable throwable) {
+        if (throwable != null) {
+            // A failed write can be the primary exception even when its cleanup fails fatally.
+            for (Throwable suppressed : throwable.getSuppressed()) {
+                rethrowUnwrappedFatal(suppressed);
+            }
+        }
+    }
+
+    private static void rethrowUnwrappedFatal(Throwable throwable) {
         if (throwable instanceof InvocationTargetException invocation) {
             throwable = invocation.getCause();
         }

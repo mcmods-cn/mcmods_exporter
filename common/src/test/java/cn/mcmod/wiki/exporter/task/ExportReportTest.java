@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,6 +40,47 @@ class ExportReportTest {
     void fatalVmFailuresEscapeObjectRecovery() {
         ExportReport report = new ExportReport();
         assertThrows(InternalError.class, () -> report.error("resources", "example:icon", new InternalError("test")));
+    }
+
+    @Test
+    void fatalVmFailureDuringCloseEscapesOrdinaryWriteRecovery() {
+        InternalError failure = new InternalError("Fixture VM failure at close");
+        IOException writeFailure = interruptedWrite(() -> { throw failure; });
+        ExportReport report = new ExportReport();
+
+        assertSame(failure, assertThrows(InternalError.class, () -> report.error("registry_data", "stage", writeFailure)));
+    }
+
+    @Test
+    void threadDeathDuringCloseEscapesOrdinaryWriteRecovery() {
+        ThreadDeath failure = new ThreadDeath();
+        IOException writeFailure = interruptedWrite(() -> { throw failure; });
+        ExportReport report = new ExportReport();
+
+        assertSame(failure, assertThrows(ThreadDeath.class, () -> report.error("registry_data", "stage", writeFailure)));
+    }
+
+    @Test
+    void ordinaryCloseFailureStaysSuppressedOnTheWriteError() {
+        IOException closeFailure = new IOException("Could not close staging");
+        IOException writeFailure = interruptedWrite(() -> { throw closeFailure; });
+        ExportReport report = new ExportReport();
+        report.error("registry_data", "stage", writeFailure);
+
+        assertEquals(1, writeFailure.getSuppressed().length);
+        assertSame(closeFailure, writeFailure.getSuppressed()[0]);
+        JsonObject result = new JsonObject();
+        report.writeStageResults(result);
+        assertEquals(1, result.get("error_count").getAsInt());
+        assertEquals("IOException", result.getAsJsonArray("errors").get(0).getAsJsonObject().get("message").getAsString());
+    }
+
+    private static IOException interruptedWrite(Closeable stageWriter) {
+        return assertThrows(IOException.class, () -> {
+            try (stageWriter) {
+                throw new IOException("Could not write registry data");
+            }
+        });
     }
 
     @Test
