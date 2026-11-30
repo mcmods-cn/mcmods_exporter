@@ -149,11 +149,35 @@ error counts. A successful job with no errors creates no diagnostic file.
 
 To investigate a slow export, reuse the same world, installed mods, resources,
 configuration and rendering environment. Inspect the stage `work_steps`,
-`max_step_us` and `duration_ms` in the manifest. Registry capture processes
-one object per step and writes each completed registry as a single JSON file.
-World-generation registry steps encode one entry at a time. Resource scans,
-individual codecs, collection-phase writes and renders use the client thread.
-Measure packaging wall time, active export ticks and full game frames separately.
+`max_step_us` and `duration_ms` in the manifest. World-generation registry steps
+encode one entry at a time. Resource scans, individual codecs, collection-phase
+writes and renders use the client thread. Measure packaging wall time, active
+export ticks and full game frames separately.
+
+Registry capture processes one game object per step in the original order.
+After capture finishes, subsequent steps write the JSON header, one captured
+entry at a time and then the closing delimiters. They use the same Gson
+formatting for all values. The client closes the writer before publishing the
+complete file through the same-directory replacement used by other stages.
+Registry counts are recorded after publication. Cancellation, resource reload,
+leaving the world, client shutdown and stage failure release the open writer
+and discard its temporary file. An unfinished private file left by a cleanup
+error blocks ZIP publication.
+
+```sh
+./gradlew --no-daemon :common:test \
+  --tests '*.RegistryDataStageTest' --tests '*.ExportFilesTest' \
+  --tests '*.JsonFilesNullPreservationTest' --tests '*.ExportArchivesTest' \
+  --tests '*.ExportPackageTest'
+```
+
+On `efcb7c6`, these 17 JUnit tests passed with JDK 17 and no skips. The
+registry test compares the bytes from the single-call writer and the
+stepped writer, including field order, escaped Unicode, zero and explicit
+null. It also checks that partial output stays private and that cancellation
+or failure to promote it preserves the previous target. These tests cover the
+filesystem boundary. Use the in-game procedure to measure export ticks and the
+standard launcher procedure to validate installed release JARs.
 
 When collection ends, the client serializes the manifest and starts one worker
 with the staging path, output path and immutable manifest text. The worker
