@@ -146,6 +146,12 @@ errors plus a reserved archive failure. Individual stacks have a marked
 32,768-character limit. If the file system cannot create an owner-only file,
 the game reports that diagnostic logging is unavailable and keeps the manifest
 error counts. A successful job with no errors creates no diagnostic file.
+The same owner-only rule applies on Windows. On a fresh NTFS instance the
+diagnostic has a protected ACL for the runtime account, even when its parent
+allows other accounts to read ordinary files. This check ran on
+[Windows Server 2025](https://github.com/mcmods-cn/mcmods_exporter/actions/runs/46459018092).
+Fatal JVM errors still fail the job when an optional export or cleanup call
+would otherwise be handled as a recoverable object error.
 
 To investigate a slow export, reuse the same world, installed mods, resources,
 configuration and rendering environment. Inspect the stage `work_steps`,
@@ -163,6 +169,11 @@ Registry counts are recorded after publication. Cancellation, resource reload,
 leaving the world, client shutdown and stage failure release the open writer
 and discard its temporary file. An unfinished private file left by a cleanup
 error blocks ZIP publication.
+
+OBJ and PNG writes also publish from complete temporary files. A PNG must
+reach the actual end chunk before it can replace a texture. A failed write
+preserves the previous complete file. If cleanup of the incomplete write
+fails, the ZIP is withheld and the files remain in staging for diagnosis.
 
 ```sh
 ./gradlew --no-daemon :common:test \
