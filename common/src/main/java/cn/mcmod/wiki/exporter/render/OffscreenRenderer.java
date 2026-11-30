@@ -17,16 +17,21 @@ import org.joml.Matrix4f;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class OffscreenRenderer {
-    private static final byte[] PNG_END_CHUNK = HexFormat.of().parseHex("0000000049454e44ae426082");
+    private static final long PNG_SIGNATURE = 0x89504e470d0a1a0aL;
+    private static final int PNG_HEADER = 0x49484452; // IHDR
+    private static final int PNG_HEADER_BYTES = 13;
+    private static final int PNG_DATA = 0x49444154; // IDAT
+    private static final int PNG_END = 0x49454e44; // IEND
+    private static final int PNG_END_CRC = 0xae426082;
+    private static final int MAX_PNG_CHUNKS = 64;
 
     private OffscreenRenderer() {
     }
@@ -168,26 +173,57 @@ public final class OffscreenRenderer {
     static void writePng(NativeImage image, Path output) throws IOException {
         ExportFiles.replace(output, temporary -> {
             image.writeToFile(temporary);
-            requirePngEndChunk(temporary);
+            requireCompletePng(temporary);
         });
     }
 
-    static void requirePngEndChunk(Path file) throws IOException {
+    static void requireCompletePng(Path file) throws IOException {
         // Minecraft's PNG callback ignores a successful short write.
-        // Check the end of its output before replacing an existing image.
-        ByteBuffer end = ByteBuffer.allocate(PNG_END_CHUNK.length);
+        // Check the framing from the signature without reading image data.
+        ByteBuffer header = ByteBuffer.allocate(Long.BYTES + 2 * Integer.BYTES);
         try (var channel = Files.newByteChannel(file)) {
-            long offset = channel.size() - PNG_END_CHUNK.length;
-            if (offset >= 0) {
-                channel.position(offset);
-                while (end.hasRemaining() && channel.read(end) >= 0) {
-                    // Read the complete chunk even if the channel returns a short read.
+            readPngHeader(channel, header, header.capacity());
+            if (header.getLong() != PNG_SIGNATURE
+                || header.getInt() != PNG_HEADER_BYTES
+                || header.getInt() != PNG_HEADER) {
+                throw new IOException("Invalid encoded PNG header");
+            }
+            channel.position(channel.position() + PNG_HEADER_BYTES + Integer.BYTES);
+            long size = channel.size();
+            boolean hasData = false;
+            for (int chunk = 1; chunk < MAX_PNG_CHUNKS; chunk++) {
+                readPngHeader(channel, header, 2 * Integer.BYTES);
+                int bytes = header.getInt();
+                int type = header.getInt();
+                long offset = channel.position();
+                long next = offset + (long) bytes + Integer.BYTES;
+                if (bytes < 0 || next < offset || next > size) {
+                    break;
                 }
+                if (type == PNG_END) {
+                    if (hasData && bytes == 0 && next == size) {
+                        readPngHeader(channel, header, Integer.BYTES);
+                        if (header.getInt() == PNG_END_CRC) {
+                            return;
+                        }
+                    }
+                    break;
+                }
+                hasData |= type == PNG_DATA && bytes > 0;
+                channel.position(next);
             }
         }
-        if (end.hasRemaining() || !Arrays.equals(end.array(), PNG_END_CHUNK)) {
-            throw new IOException("Incomplete encoded PNG");
+        throw new IOException("Incomplete encoded PNG");
+    }
+
+    private static void readPngHeader(SeekableByteChannel channel, ByteBuffer buffer, int bytes) throws IOException {
+        buffer.clear().limit(bytes);
+        while (buffer.hasRemaining()) {
+            if (channel.read(buffer) <= 0) {
+                throw new IOException("Incomplete encoded PNG");
+            }
         }
+        buffer.flip();
     }
 
     private static void captureWithAlpha(RenderTarget target, NativeImage image) {
