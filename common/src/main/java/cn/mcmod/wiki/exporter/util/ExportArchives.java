@@ -92,6 +92,9 @@ public final class ExportArchives {
                         .sorted()
                         .toList()) {
                         checkCancelled(cancelled);
+                        if (ExportFiles.isUnfinishedWrite(file)) {
+                            throw new IOException("Staging contains an unfinished export file");
+                        }
                         String relative = source.relativize(file).toString().replace('\\', '/');
                         if (relative.equals(MANIFEST_ENTRY)) {
                             continue;

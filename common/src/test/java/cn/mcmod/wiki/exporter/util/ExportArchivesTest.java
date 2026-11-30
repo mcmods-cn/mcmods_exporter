@@ -3,6 +3,7 @@ package cn.mcmod.wiki.exporter.util;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -29,6 +30,8 @@ class ExportArchivesTest {
         Files.createDirectories(staging.resolve("registries"));
         Files.writeString(staging.resolve("manifest.json"), "{\"status\":\"failed\"}", StandardCharsets.UTF_8);
         Files.writeString(staging.resolve("registries/items.json"), "{}", StandardCharsets.UTF_8);
+        Path asset = Files.createDirectories(staging.resolve("assets/minecraft")).resolve(".mcmods-write-123.tmp");
+        Files.writeString(asset, "a valid resource path with a temporary-looking name");
         Path archive = temporary.resolve("create-20260710.zip");
 
         String manifest = "{\"status\":\"complete\"}";
@@ -41,10 +44,32 @@ class ExportArchivesTest {
                 assertEquals(manifest, new String(input.readAllBytes(), StandardCharsets.UTF_8));
             }
             assertNotNull(zip.getEntry("registries/items.json"));
-            assertEquals(2, zip.size());
+            assertNotNull(zip.getEntry("assets/minecraft/.mcmods-write-123.tmp"));
+            assertEquals(3, zip.size());
         }
         ExportArchives.deleteTree(staging);
         assertFalse(Files.exists(staging));
+    }
+
+    @Test
+    void rejectsRetainedUnfinishedWriteWithoutRemovingStaging(@TempDir Path temporary) throws Exception {
+        var destination = ExportArchives.reserve(temporary, "failed-write");
+        Path assets = Files.createDirectories(destination.staging().resolve("assets/minecraft"));
+        Path complete = Files.writeString(assets.resolve("complete.json"), "{}");
+        Path unfinished = Files.writeString(assets.resolve(".mcmods-write~123.tmp"), "{");
+
+        assertThrows(IOException.class, () -> {
+            try (var prepared = ExportArchives.prepare(destination.staging(), destination.archive(), "{}", () -> false)) {
+                prepared.publish();
+            }
+        });
+
+        assertTrue(Files.notExists(destination.archive()));
+        assertEquals("{}", Files.readString(complete));
+        assertEquals("{", Files.readString(unfinished));
+        try (var entries = Files.list(temporary)) {
+            assertEquals(1, entries.count(), "only staging should remain");
+        }
     }
 
     @Test

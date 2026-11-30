@@ -12,6 +12,10 @@ import java.nio.file.StandardCopyOption;
 
 /** Staged files become visible to later stages and the archiver only after their writer closes. */
 public final class ExportFiles {
+    // Tilde is outside Minecraft's resource path alphabet.
+    private static final String TEMPORARY_PREFIX = ".mcmods-write~";
+    private static final String TEMPORARY_SUFFIX = ".tmp";
+
     private ExportFiles() {
     }
 
@@ -25,7 +29,7 @@ public final class ExportFiles {
 
     static void replace(Path file, WriteFile content) throws IOException {
         Files.createDirectories(file.getParent());
-        Path temporary = Files.createTempFile(file.getParent(), ".mcmods-write-", ".tmp");
+        Path temporary = Files.createTempFile(file.getParent(), TEMPORARY_PREFIX, TEMPORARY_SUFFIX);
         try {
             content.write(temporary);
             try {
@@ -41,6 +45,11 @@ public final class ExportFiles {
             }
             throw failure;
         }
+    }
+
+    static boolean isUnfinishedWrite(Path file) {
+        String name = file.getFileName().toString();
+        return name.startsWith(TEMPORARY_PREFIX) && name.endsWith(TEMPORARY_SUFFIX);
     }
 
     @FunctionalInterface
