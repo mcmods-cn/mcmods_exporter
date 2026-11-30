@@ -27,7 +27,7 @@ public final class ExportFiles {
         });
     }
 
-    static void replace(Path file, WriteFile content) throws IOException {
+    public static void replace(Path file, WriteFile content) throws IOException {
         Files.createDirectories(file.getParent());
         Path temporary = Files.createTempFile(file.getParent(), TEMPORARY_PREFIX, TEMPORARY_SUFFIX);
         try {
@@ -53,7 +53,7 @@ public final class ExportFiles {
     }
 
     @FunctionalInterface
-    interface WriteFile {
+    public interface WriteFile {
         void write(Path temporary) throws IOException;
     }
 }

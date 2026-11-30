@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.render;
 
+import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ProbabilityText;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -14,13 +15,19 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class OffscreenRenderer {
+    private static final byte[] PNG_END_CHUNK = HexFormat.of().parseHex("0000000049454e44ae426082");
+
     private OffscreenRenderer() {
     }
 
@@ -139,9 +146,9 @@ public final class OffscreenRenderer {
             graphics.flush();
 
             if (output != null) {
-                Files.createDirectories(output.getParent());
-                try (NativeImage image = captureWithAlpha(target)) {
-                    image.writeToFile(output);
+                try (NativeImage image = new NativeImage(target.width, target.height, false)) {
+                    captureWithAlpha(target, image);
+                    writePng(image, output);
                 }
             }
             if (graphics instanceof ProbabilityCapturingGuiGraphics capturing) {
@@ -158,13 +165,36 @@ public final class OffscreenRenderer {
         }
     }
 
-    private static NativeImage captureWithAlpha(RenderTarget target) {
-        NativeImage image = new NativeImage(target.width, target.height, false);
+    static void writePng(NativeImage image, Path output) throws IOException {
+        ExportFiles.replace(output, temporary -> {
+            image.writeToFile(temporary);
+            requirePngEndChunk(temporary);
+        });
+    }
+
+    static void requirePngEndChunk(Path file) throws IOException {
+        // Minecraft's PNG callback ignores a successful short write.
+        // Check the end of its output before replacing an existing image.
+        ByteBuffer end = ByteBuffer.allocate(PNG_END_CHUNK.length);
+        try (var channel = Files.newByteChannel(file)) {
+            long offset = channel.size() - PNG_END_CHUNK.length;
+            if (offset >= 0) {
+                channel.position(offset);
+                while (end.hasRemaining() && channel.read(end) >= 0) {
+                    // Read the complete chunk even if the channel returns a short read.
+                }
+            }
+        }
+        if (end.hasRemaining() || !Arrays.equals(end.array(), PNG_END_CHUNK)) {
+            throw new IOException("Incomplete encoded PNG");
+        }
+    }
+
+    private static void captureWithAlpha(RenderTarget target, NativeImage image) {
         RenderSystem.bindTexture(target.getColorTextureId());
         // Screenshot.takeScreenshot(..., true) forces every alpha byte to 255.
         // Download directly so the transparent framebuffer clear remains transparent in the PNG.
         image.downloadTexture(0, false);
         image.flipY();
-        return image;
     }
 }

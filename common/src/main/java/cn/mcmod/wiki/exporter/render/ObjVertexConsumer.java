@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.render;
 
+import cn.mcmod.wiki.exporter.util.ExportFiles;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -82,29 +83,30 @@ public final class ObjVertexConsumer implements VertexConsumer {
     }
 
     public void write(Path output, String objectName) throws Exception {
-        Files.createDirectories(output.getParent());
-        try (BufferedWriter writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8)) {
-            writer.write("# mcmods_exporter static base model snapshot\n");
-            writer.write("o " + objectName.replace(':', '_').replace('/', '_') + "\n");
-            for (Vertex vertex : vertices) {
-                writer.write("v " + vertex.x + " " + vertex.y + " " + vertex.z + "\n");
-            }
-            for (Vertex vertex : vertices) {
-                writer.write("vt " + vertex.u + " " + vertex.v + "\n");
-            }
-            for (Vertex vertex : vertices) {
-                writer.write("vn " + vertex.nx + " " + vertex.ny + " " + vertex.nz + "\n");
-            }
-            int completeVertices = faceCount() * 4;
-            for (int base = 0; base < completeVertices; base += 4) {
-                writer.write("f");
-                for (int offset = 0; offset < 4; offset++) {
-                    int index = base + offset + 1;
-                    writer.write(" " + index + "/" + index + "/" + index);
+        ExportFiles.replace(output, temporary -> {
+            try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+                writer.write("# mcmods_exporter static base model snapshot\n");
+                writer.write("o " + objectName.replace(':', '_').replace('/', '_') + "\n");
+                for (Vertex vertex : vertices) {
+                    writer.write("v " + vertex.x + " " + vertex.y + " " + vertex.z + "\n");
                 }
-                writer.write("\n");
+                for (Vertex vertex : vertices) {
+                    writer.write("vt " + vertex.u + " " + vertex.v + "\n");
+                }
+                for (Vertex vertex : vertices) {
+                    writer.write("vn " + vertex.nx + " " + vertex.ny + " " + vertex.nz + "\n");
+                }
+                int completeVertices = faceCount() * 4;
+                for (int base = 0; base < completeVertices; base += 4) {
+                    writer.write("f");
+                    for (int offset = 0; offset < 4; offset++) {
+                        int index = base + offset + 1;
+                        writer.write(" " + index + "/" + index + "/" + index);
+                    }
+                    writer.write("\n");
+                }
             }
-        }
+        });
     }
 
     /** A website-facing quad mesh with explicit per-face positions, normals and UVs. */
