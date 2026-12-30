@@ -1,12 +1,15 @@
 package cn.mcmod.wiki.exporter.config;
 
 import cn.mcmod.wiki.exporter.McModsExporter;
+import com.google.common.collect.ImmutableList;
 
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,28 +20,26 @@ import java.util.Properties;
 import java.util.Set;
 
 public final class ExportConfig {
-    private static final List<Integer> REQUIRED_IMAGE_SIZES = List.of(32, 128, 256);
+    private static final List<Integer> REQUIRED_IMAGE_SIZES = ImmutableList.of(32, 128, 256);
     private static final String CONFIG_PATH_PROPERTY = "mcmods.export.config";
     private static final String EXCLUDED_RECIPE_TYPES_PROPERTY = "mcmods.export.recipeTypes.exclude";
     private static final String TEMPLATE_ONLY_RECIPE_TYPES_PROPERTY = "mcmods.export.recipeTypes.templateOnly";
-    private static final String DEFAULT_CONFIG = """
-        # mcmods_exporter configuration. JVM -D properties override values in this file.
-        mcmods.export.output=mcmods-export
-        mcmods.export.namespaces=
-        mcmods.export.languages=zh_cn,en_us
-        mcmods.export.sizes=32,128,256
-        mcmods.export.modules=all
-        mcmods.export.profile=all
-        mcmods.export.tickBudgetMs=12
-        mcmods.export.exit=false
-
-        # Comma-separated JEI recipe_type_id values (namespace:path).
-        # exclude removes the category, templates, backgrounds, and concrete recipes.
-        mcmods.export.recipeTypes.exclude=
-        # templateOnly keeps category metadata, catalysts, backgrounds, and templates,
-        # but writes no concrete recipes. Example: minecraft:anvil
-        mcmods.export.recipeTypes.templateOnly=
-        """;
+    private static final String DEFAULT_CONFIG = "# mcmods_exporter configuration. JVM -D properties override values in this file.\n"
+            + "mcmods.export.output=mcmods-export\n"
+            + "mcmods.export.namespaces=\n"
+            + "mcmods.export.languages=zh_cn,en_us\n"
+            + "mcmods.export.sizes=32,128,256\n"
+            + "mcmods.export.modules=all\n"
+            + "mcmods.export.profile=all\n"
+            + "mcmods.export.tickBudgetMs=12\n"
+            + "mcmods.export.exit=false\n"
+            + "\n"
+            + "# Comma-separated JEI recipe_type_id values (namespace:path).\n"
+            + "# exclude removes the category, templates, backgrounds, and concrete recipes.\n"
+            + "mcmods.export.recipeTypes.exclude=\n"
+            + "# templateOnly keeps category metadata, catalysts, backgrounds, and templates,\n"
+            + "# but writes no concrete recipes. Example: minecraft:anvil\n"
+            + "mcmods.export.recipeTypes.templateOnly=\n";
 
     private final Path outputRoot;
     private final Path configFile;
@@ -89,7 +90,7 @@ public final class ExportConfig {
         Path configFile = resolveConfigFile(gameDirectory);
         Properties fileSettings = loadFileSettings(configFile);
         String outputValue = setting(fileSettings, "mcmods.export.output", "mcmods-export").trim();
-        Path output = Path.of(outputValue);
+        Path output = Paths.get(outputValue);
         if (!output.isAbsolute()) {
             output = gameDirectory.resolve(output);
         }
@@ -127,7 +128,7 @@ public final class ExportConfig {
 
     private static Path resolveConfigFile(Path gameDirectory) {
         String configured = System.getProperty(CONFIG_PATH_PROPERTY, "config/mcmods_exporter.properties").trim();
-        Path path = Path.of(configured.isEmpty() ? "config/mcmods_exporter.properties" : configured);
+        Path path = Paths.get(configured.isEmpty() ? "config/mcmods_exporter.properties" : configured);
         return (path.isAbsolute() ? path : gameDirectory.resolve(path)).normalize();
     }
 
@@ -140,13 +141,12 @@ public final class ExportConfig {
             }
             if (Files.notExists(configFile)) {
                 try {
-                    Files.writeString(
+                    Files.write(
                         configFile,
-                        DEFAULT_CONFIG,
-                        StandardCharsets.UTF_8,
+                        DEFAULT_CONFIG.getBytes(StandardCharsets.UTF_8),
                         StandardOpenOption.CREATE_NEW
                     );
-                } catch (java.nio.file.FileAlreadyExistsException ignored) {
+                } catch (FileAlreadyExistsException ignored) {
                     // Another initialization path created it between the checks.
                 }
             }
@@ -166,7 +166,7 @@ public final class ExportConfig {
 
     private static Set<String> parseNamespaces(String value) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (value == null || value.isBlank() || value.trim().equals("*") || value.trim().equalsIgnoreCase("all")) {
+        if (value == null || value.trim().isEmpty() || value.trim().equals("*") || value.trim().equalsIgnoreCase("all")) {
             return result;
         }
         for (String part : value.split(",")) {
@@ -182,7 +182,7 @@ public final class ExportConfig {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         if (value != null) {
             for (String part : value.split(",")) {
-                String language = part.trim().toLowerCase(Locale.ROOT);
+                String language = part.trim().toLowerCase(Locale.ROOT).replace('-', '_');
                 if (language.matches("[a-z0-9_-]+")) {
                     result.add(language);
                 }
@@ -213,7 +213,7 @@ public final class ExportConfig {
 
     private static Set<String> parseModules(String value) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (value == null || value.isBlank() || value.trim().equals("*") || value.trim().equalsIgnoreCase("all")) {
+        if (value == null || value.trim().isEmpty() || value.trim().equals("*") || value.trim().equalsIgnoreCase("all")) {
             return result;
         }
         for (String part : value.split(",")) {
@@ -227,7 +227,7 @@ public final class ExportConfig {
 
     private static Set<String> parseResourceIds(String value) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (value == null || value.isBlank()) {
+        if (value == null || value.trim().isEmpty()) {
             return result;
         }
         for (String part : value.split(",")) {

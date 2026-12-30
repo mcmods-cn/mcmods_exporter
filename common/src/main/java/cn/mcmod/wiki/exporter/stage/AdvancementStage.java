@@ -8,15 +8,15 @@ import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.AdvancementList;
 import net.minecraft.advancements.AdvancementRewards;
 import net.minecraft.advancements.DisplayInfo;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.client.network.NetHandlerPlayClient;
+import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentTranslation;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -31,18 +31,18 @@ public final class AdvancementStage extends OnceStage {
 
     @Override
     protected void run(ExportContext context) throws Exception {
-        ClientPacketListener connection = context.minecraft().getConnection();
-        IntegratedServer server = context.minecraft().getSingleplayerServer();
+        NetHandlerPlayClient connection = context.minecraft().getConnection();
+        IntegratedServer server = context.minecraft().getIntegratedServer();
         if (connection == null && server == null) {
             throw new IllegalStateException("Advancements are not available before joining a world");
         }
         Map<String, Advancement> merged = new LinkedHashMap<>();
         if (server != null) {
-            server.getAdvancements().getAllAdvancements().forEach(advancement -> merged.put(advancement.getId().toString(), advancement));
+            server.getAdvancementManager().getAdvancements().forEach(advancement -> merged.put(advancement.getId().toString(), advancement));
         }
         if (connection != null) {
-            AdvancementList list = connection.getAdvancements().getAdvancements();
-            list.getAllAdvancements().forEach(advancement -> merged.putIfAbsent(advancement.getId().toString(), advancement));
+            AdvancementList list = connection.getAdvancementManager().getAdvancementList();
+            list.getAdvancements().forEach(advancement -> merged.putIfAbsent(advancement.getId().toString(), advancement));
         }
         List<Advancement> advancements = new ArrayList<>(merged.values());
         advancements.sort(Comparator.comparing(advancement -> advancement.getId().toString()));
@@ -169,7 +169,7 @@ public final class AdvancementStage extends OnceStage {
             JsonObject displayJson = new JsonObject();
             addComponent(context, displayJson, "title", display.getTitle());
             addComponent(context, displayJson, "description", display.getDescription());
-            displayJson.add("icon", ExportContext.stackJson(display.getIcon()));
+            displayJson.add("icon", context.stackJson(display.getIcon()));
             displayJson.addProperty("frame", display.getFrame().getName());
             if (display.getBackground() != null) {
                 displayJson.addProperty("background", display.getBackground().toString());
@@ -178,7 +178,7 @@ public final class AdvancementStage extends OnceStage {
             displayJson.addProperty("y", display.getY());
             displayJson.addProperty("hidden", display.isHidden());
             displayJson.addProperty("show_toast", display.shouldShowToast());
-            displayJson.addProperty("announce_chat", display.shouldAnnounceChat());
+            displayJson.addProperty("announce_chat", display.shouldAnnounceToChat());
             json.add("display", displayJson);
         }
 
@@ -194,18 +194,30 @@ public final class AdvancementStage extends OnceStage {
             requirements.add(groupJson);
         }
         json.add("requirements", requirements);
-        json.addProperty("max_criteria_required", advancement.getMaxCriteraRequired());
+        json.addProperty("max_criteria_required", advancement.getRequirementCount());
         addRewards(json, advancement.getRewards());
         return json;
     }
 
     private static void addRewards(JsonObject json, AdvancementRewards rewards) {
-        json.add("rewards", rewards.serializeToJson());
+        JsonObject value = new JsonObject();
+        Integer experience = ClassicAccess.field(rewards, "experience", "field_192115_b");
+        if (experience != null) value.addProperty("experience", experience);
+        for (String key : new String[]{"loot", "recipes"}) {
+            net.minecraft.util.ResourceLocation[] ids = ClassicAccess.field(rewards, key,
+                "loot".equals(key) ? "field_192116_c" : "field_192117_d");
+            if (ids == null) continue;
+            JsonArray entries = new JsonArray();
+            for (net.minecraft.util.ResourceLocation id : ids) entries.add(id.toString());
+            value.add(key, entries);
+        }
+        json.add("rewards", value);
     }
 
-    private static void addComponent(ExportContext context, JsonObject target, String field, Component component) {
+    private static void addComponent(ExportContext context, JsonObject target, String field, ITextComponent component) {
         target.add(field + "_names", context.componentNames(component));
-        if (component.getContents() instanceof TranslatableContents translatable) {
+        if (component instanceof TextComponentTranslation) {
+            TextComponentTranslation translatable = (TextComponentTranslation) component;
             target.addProperty(field + "_translation_key", translatable.getKey());
         }
     }

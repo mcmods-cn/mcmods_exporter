@@ -1,141 +1,194 @@
 package cn.mcmod.wiki.exporter.stage;
 
-import com.google.common.collect.Multimap;
+import cn.mcmod.wiki.exporter.task.ExportContext;
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.mojang.datafixers.util.Pair;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.ai.attributes.Attribute;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
-import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.item.ArmorItem;
-import net.minecraft.world.item.AxeItem;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.BowItem;
-import net.minecraft.world.item.CrossbowItem;
-import net.minecraft.world.item.DiggerItem;
-import net.minecraft.world.item.ElytraItem;
-import net.minecraft.world.item.Equipable;
-import net.minecraft.world.item.FishingRodItem;
-import net.minecraft.world.item.HoeItem;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.PickaxeItem;
-import net.minecraft.world.item.ProjectileWeaponItem;
-import net.minecraft.world.item.ShearsItem;
-import net.minecraft.world.item.ShieldItem;
-import net.minecraft.world.item.ShovelItem;
-import net.minecraft.world.item.SwordItem;
-import net.minecraft.world.item.Tier;
-import net.minecraft.world.item.TieredItem;
-import net.minecraft.world.item.Tiers;
-import net.minecraft.world.item.TridentItem;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.SharedMonsterAttributes;
+import net.minecraft.entity.ai.attributes.AttributeModifier;
+import net.minecraft.entity.ai.attributes.IAttribute;
+import net.minecraft.inventory.EntityEquipmentSlot;
+import net.minecraft.item.*;
+import net.minecraft.potion.PotionEffect;
+import net.minecraft.util.math.BlockPos;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import java.util.*;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-
-/**
- * Converts version-specific Minecraft runtime properties into the stable registry JSON model.
- * Keep loader and Minecraft-version compatibility code here instead of spreading it through stages.
- */
-@SuppressWarnings("deprecation")
 final class RegistryPropertyExtractor {
-    private static final Map<String, Integer> VANILLA_MINING_LEVELS = Map.of(
-        "wood", 0,
-        "gold", 0,
-        "stone", 1,
-        "iron", 2,
-        "diamond", 3,
-        "netherite", 4
-    );
-
-    private RegistryPropertyExtractor() {
-    }
+    private static final Map<String,Integer> VANILLA_MINING_LEVELS = ImmutableMap.of(
+        "wood", 0, "stone", 1, "iron", 2, "diamond", 3, "netherite", 4);
 
     static void addItemProperties(JsonObject json, Item item, ItemStack stack) {
-        List<String> itemTags = stack.getTags()
-            .map(tag -> tag.location().toString())
-            .sorted()
-            .toList();
-        json.add("item_tags", strings(itemTags));
-
-        boolean damageable = stack.isDamageableItem();
+        json.add("item_tags", TagStage.tags(stack));
+        json.addProperty("use_animation", stack.getItemUseAction().name().toLowerCase(Locale.ROOT));
+        json.addProperty("use_duration_ticks", stack.getMaxItemUseDuration());
+        if (item.hasContainerItem(stack)) {
+            ItemStack remainder = item.getContainerItem(stack);
+            if (!remainder.isEmpty()) json.addProperty("crafting_remainder", remainder.getItem().getRegistryName().toString());
+        }
         JsonObject durability = new JsonObject();
-        durability.addProperty("damageable", damageable);
-        durability.addProperty("max_damage", stack.getMaxDamage());
+        durability.addProperty("damageable", stack.isItemStackDamageable());
+        durability.addProperty("max_damage", Math.max(0, stack.getMaxDamage()));
         json.add("durability", durability);
 
-        json.addProperty("fire_resistant", item.isFireResistant());
-        json.addProperty("use_animation", stack.getUseAnimation().name().toLowerCase(Locale.ROOT));
-        json.addProperty("use_duration_ticks", stack.getUseDuration());
-        if (item.hasCraftingRemainingItem()) {
-            ResourceLocation remainder = BuiltInRegistries.ITEM.getKey(item.getCraftingRemainingItem());
-            if (remainder != null) {
-                json.addProperty("crafting_remainder", remainder.toString());
+        Set<String> types = new LinkedHashSet<>(new TreeSet<>(item.getToolClasses(stack)));
+        if (item instanceof ItemPickaxe) types.add("pickaxe");
+        if (item instanceof ItemAxe) types.add("axe");
+        if (item instanceof ItemSpade) types.add("shovel");
+        if (item instanceof ItemHoe) types.add("hoe");
+        if (item instanceof ItemSword) types.add("sword");
+        if (item instanceof ItemShears) types.add("shears");
+        if (!types.isEmpty()) {
+            JsonObject tool = new JsonObject();
+            tool.add("types", strings(types));
+            Item.ToolMaterial material = ClassicAccess.field(item, "toolMaterial", "material", "field_77862_b", "field_150933_b", "field_77843_a");
+            if (material != null) {
+                JsonObject tier = new JsonObject();
+                if (material.ordinal() < 5) tier.addProperty("id", "minecraft:" + material.name().toLowerCase(Locale.ROOT));
+                tier.addProperty("mining_level", Math.max(0, material.getHarvestLevel()));
+                tier.addProperty("durability", Math.max(0, material.getMaxUses()));
+                tier.addProperty("mining_speed", material.getEfficiency());
+                tier.addProperty("attack_damage_bonus", material.getAttackDamage());
+                tier.addProperty("enchantment_value", Math.max(0, material.getEnchantability()));
+                tier.add("repair_items", repair(material.getRepairItemStack()));
+                tool.add("tier", tier);
+            }
+            json.add("tool", tool);
+        }
+        if (item instanceof ItemBow) types.add("bow");
+        if (item instanceof ItemBlock) types.add("block_item");
+        if (item instanceof ItemShield) types.add("shield");
+        if (item instanceof ItemFishingRod) types.add("fishing_rod");
+        if (item instanceof ItemElytra) types.add("elytra");
+        if (item instanceof ItemArmor) {
+            types.add("armor");
+            ItemArmor piece = (ItemArmor) item;
+            ItemArmor.ArmorMaterial material = piece.getArmorMaterial();
+            JsonObject armor = new JsonObject();
+            String slot = piece.armorType.getName();
+            json.addProperty("equipment_slot", slot);
+            armor.addProperty("type", slot);
+            armor.addProperty("slot", slot);
+            armor.addProperty("material", material.getName());
+            armor.addProperty("defense", piece.damageReduceAmount);
+            armor.addProperty("toughness", piece.toughness);
+            armor.addProperty("knockback_resistance", 0);
+            armor.addProperty("enchantment_value", Math.max(0, material.getEnchantability()));
+            armor.add("repair_items", repair(material.getRepairItemStack()));
+            json.add("armor", armor);
+        }
+        if (item instanceof ItemFood) {
+            types.add("food");
+            ItemFood food = (ItemFood) item;
+            JsonObject info = new JsonObject();
+            info.addProperty("nutrition", Math.max(0, food.getHealAmount(stack)));
+            info.addProperty("saturation_modifier", Math.max(0, food.getSaturationModifier(stack)));
+            info.addProperty("meat", food.isWolfsFavoriteMeat());
+            info.addProperty("always_edible", Boolean.TRUE.equals(ClassicAccess.field(food, "alwaysEdible", "field_77852_bZ")));
+            info.addProperty("fast_food", stack.getMaxItemUseDuration() < 32);
+            JsonArray effects = new JsonArray();
+            PotionEffect effect = ClassicAccess.field(food, "potionId", "field_77851_ca");
+            Float chance = ClassicAccess.field(food, "potionEffectProbability", "field_77858_cd");
+            if (effect != null && chance != null && chance >= 0 && chance <= 1) {
+                JsonObject value = new JsonObject();
+                value.addProperty("effect", effect.getPotion().getRegistryName().toString());
+                value.addProperty("probability", chance);
+                value.addProperty("duration_ticks", effect.getDuration());
+                value.addProperty("amplifier", effect.getAmplifier());
+                value.addProperty("ambient", effect.getIsAmbient());
+                value.addProperty("visible", effect.doesShowParticles());
+                value.addProperty("show_icon", effect.getPotion().hasStatusIcon());
+                effects.add(value);
+            }
+            info.add("effects", effects);
+            json.add("food", info);
+        }
+        if (types.isEmpty()) types.add("item");
+        json.add("item_types", strings(types));
+        json.addProperty("primary_type", types.iterator().next());
+        JsonObject enchanting = new JsonObject();
+        enchanting.addProperty("enchantable", stack.isItemEnchantable());
+        enchanting.addProperty("enchantment_value", Math.max(0, item.getItemEnchantability(stack)));
+        Set<String> enchantments = new TreeSet<>();
+        ForgeRegistries.ENCHANTMENTS.forEach(e -> {
+            if (e.canApply(stack)) enchantments.add(e.getRegistryName().toString());
+        });
+        enchanting.add("compatible_enchantments", strings(enchantments));
+        json.add("enchanting", enchanting);
+
+        JsonArray slots = new JsonArray();
+        JsonObject combat = new JsonObject();
+        for (EntityEquipmentSlot slot : EntityEquipmentSlot.values()) {
+            com.google.common.collect.Multimap<String,AttributeModifier> modifiers = stack.getAttributeModifiers(slot);
+            if (modifiers.isEmpty()) continue;
+            JsonObject entry = new JsonObject();
+            entry.addProperty("slot", slot.getName());
+            JsonArray values = new JsonArray();
+            modifiers.forEach((key, mod) -> values.add(attribute(key, mod)));
+            entry.add("modifiers", values);
+            slots.add(entry);
+            if (slot == EntityEquipmentSlot.MAINHAND) {
+                for (IAttribute attribute : new IAttribute[]{SharedMonsterAttributes.ATTACK_DAMAGE, SharedMonsterAttributes.ATTACK_SPEED}) {
+                    Collection<AttributeModifier> list = modifiers.get(attribute.getName());
+                    if (list.isEmpty()) continue;
+                    boolean damage = attribute == SharedMonsterAttributes.ATTACK_DAMAGE;
+                    String key = damage ? "attack_damage" : "attack_speed";
+                    combat.addProperty(key, equippedValue(attribute, damage ? 1 : 4, list));
+                    combat.addProperty(key + "_modifier", list.stream().filter(m -> m.getOperation() == 0).mapToDouble(AttributeModifier::getAmount).sum());
+                }
             }
         }
-
-        LinkedHashSet<String> types = classifyItem(item, itemTags);
-        json.add("item_types", strings(types));
-        if (!types.isEmpty()) {
-            json.addProperty("primary_type", primaryType(types));
-        }
-
-        addTool(json, item, types);
-        addEnchanting(json, item, stack);
-        addAttributes(json, stack);
-        addEquipment(json, item);
-        addFood(json, item);
+        json.add("attribute_modifiers", slots);
+        if (combat.size() > 0) json.add("combat", combat);
     }
 
-    static void addBlockProperties(JsonObject json, Block block, BlockState state) {
-        json.addProperty("hardness", block.defaultDestroyTime());
-        json.addProperty("explosion_resistance", block.getExplosionResistance());
-        json.addProperty("friction", block.getFriction());
-        json.addProperty("speed_factor", block.getSpeedFactor());
-        json.addProperty("jump_factor", block.getJumpFactor());
-        json.addProperty("light_emission", state.getLightEmission());
-        json.addProperty("blocks_motion", state.blocksMotion());
-        json.addProperty("solid", state.isSolid());
-        json.addProperty("liquid", state.liquid());
-        json.addProperty("randomly_ticking", state.isRandomlyTicking());
-        json.addProperty("piston_reaction", state.getPistonPushReaction().name().toLowerCase(Locale.ROOT));
-        ResourceLocation lootTable = block.getLootTable();
-        if (lootTable != null) {
-            json.addProperty("loot_table", lootTable.toString());
-        }
+    private static JsonArray repair(ItemStack stack) {
+        JsonArray values = new JsonArray();
+        if (stack != null && !stack.isEmpty()) values.add(stack.getItem().getRegistryName().toString());
+        return values;
+    }
 
-        List<String> blockTags = state.getTags()
-            .map(tag -> tag.location().toString())
-            .sorted()
-            .toList();
-        json.add("block_tags", strings(blockTags));
-        JsonObject mining = normalizeBlockMining(blockTags, state.requiresCorrectToolForDrops());
-        json.addProperty("requires_correct_tool", mining.get("requires_correct_tool").getAsBoolean());
-        json.add("preferred_tools", mining.get("preferred_tools"));
-        json.add("mining_tags", mining.get("mining_tags"));
-        json.add("tier_tags", mining.get("tier_tags"));
-        if (mining.has("required_tier")) {
-            json.add("required_tier", mining.get("required_tier"));
-        }
-        if (mining.has("required_mining_level")) {
-            json.add("required_mining_level", mining.get("required_mining_level"));
-        }
+    static String attributeId(String name) {
+        String key = name.replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+        return key.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") ? key : "minecraft:" + ClassicStacks.path(key);
+    }
+
+    static JsonObject attribute(String key, AttributeModifier modifier) {
+        JsonObject result = new JsonObject();
+        result.addProperty("attribute", attributeId(key));
+        result.addProperty("id", modifier.getID().toString());
+        result.addProperty("name", modifier.getName());
+        result.addProperty("amount", modifier.getAmount());
+        result.addProperty("operation_id", modifier.getOperation());
+        result.addProperty("operation", new String[]{"addition","multiply_base","multiply_total"}[modifier.getOperation()]);
+        return result;
+    }
+
+    static double equippedValue(IAttribute attribute, double base, Collection<AttributeModifier> modifiers) {
+        for (AttributeModifier mod : modifiers) if (mod.getOperation() == 0) base += mod.getAmount();
+        double result = base;
+        for (AttributeModifier mod : modifiers) if (mod.getOperation() == 1) result += base * mod.getAmount();
+        for (AttributeModifier mod : modifiers) if (mod.getOperation() == 2) result *= 1 + mod.getAmount();
+        return attribute.clampValue(result);
+    }
+
+    static void addBlockProperties(ExportContext context, JsonObject row, Block block, IBlockState state) {
+        row.addProperty("friction", block.slipperiness);
+        row.addProperty("light_emission", state.getLightValue());
+        row.addProperty("blocks_motion", state.getMaterial().blocksMovement());
+        row.addProperty("solid", state.getMaterial().isSolid());
+        row.addProperty("liquid", state.getMaterial().isLiquid());
+        row.addProperty("randomly_ticking", block.getTickRandomly());
+        row.addProperty("piston_reaction", state.getPushReaction().name().toLowerCase(Locale.ROOT));
+        String tool = block.getHarvestTool(state);
+        int level = block.getHarvestLevel(state);
+        row.addProperty("requires_correct_tool", !state.getMaterial().isToolNotRequired());
+        if (tool != null) row.add("preferred_tools", strings(Collections.singleton(tool)));
+        if (level >= 0) row.addProperty("required_mining_level", level);
+        row.addProperty("hardness", state.getBlockHardness(context.minecraft().world, BlockPos.ORIGIN));
+        row.addProperty("explosion_resistance", block.getExplosionResistance(null));
     }
 
     static JsonObject normalizeBlockMining(Collection<String> blockTags, boolean requiresCorrectTool) {
@@ -145,7 +198,7 @@ final class RegistryPropertyExtractor {
         String requiredTier = null;
         Integer requiredLevel = null;
 
-        List<String> sortedTags = blockTags.stream().sorted().toList();
+        List<String> sortedTags = blockTags.stream().sorted().collect(java.util.stream.Collectors.toList());
         for (String tag : sortedTags) {
             String path = resourcePath(tag);
             String tool = toolFromMiningPath(path);
@@ -179,268 +232,6 @@ final class RegistryPropertyExtractor {
             mining.addProperty("required_mining_level", requiredLevel);
         }
         return mining;
-    }
-
-    private static void addTool(JsonObject json, Item item, Set<String> itemTypes) {
-        List<String> toolTypes = itemTypes.stream().filter(RegistryPropertyExtractor::isToolType).toList();
-        if (toolTypes.isEmpty() && !(item instanceof TieredItem)) {
-            return;
-        }
-
-        JsonObject tool = new JsonObject();
-        tool.add("types", strings(toolTypes));
-        if (item instanceof TieredItem tieredItem) {
-            Tier tier = tieredItem.getTier();
-            JsonObject tierJson = new JsonObject();
-            String tierId = vanillaTierId(tier);
-            if (tierId != null) {
-                tierJson.addProperty("id", tierId);
-            }
-            tierJson.addProperty("mining_level", tier.getLevel());
-            tierJson.addProperty("durability", tier.getUses());
-            tierJson.addProperty("mining_speed", tier.getSpeed());
-            tierJson.addProperty("attack_damage_bonus", tier.getAttackDamageBonus());
-            tierJson.addProperty("enchantment_value", tier.getEnchantmentValue());
-            tierJson.add("repair_items", ingredientItems(tier.getRepairIngredient()));
-            tool.add("tier", tierJson);
-        }
-        if (item instanceof DiggerItem diggerItem) {
-            tool.addProperty("attack_damage", diggerItem.getAttackDamage());
-        } else if (item instanceof SwordItem swordItem) {
-            tool.addProperty("attack_damage", swordItem.getDamage());
-        }
-        json.add("tool", tool);
-    }
-
-    private static void addEnchanting(JsonObject json, Item item, ItemStack stack) {
-        JsonObject enchanting = new JsonObject();
-        enchanting.addProperty("enchantable", stack.isEnchantable());
-        enchanting.addProperty("enchantment_value", item.getEnchantmentValue());
-
-        JsonArray compatible = new JsonArray();
-        BuiltInRegistries.ENCHANTMENT.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .forEach(entry -> {
-                try {
-                    Enchantment enchantment = entry.getValue();
-                    if (enchantment.canEnchant(stack)) {
-                        compatible.add(entry.getKey().location().toString());
-                    }
-                } catch (RuntimeException ignored) {
-                    // A third-party enchantment must not abort the entire registry export.
-                }
-            });
-        enchanting.add("compatible_enchantments", compatible);
-        json.add("enchanting", enchanting);
-    }
-
-    private static void addAttributes(JsonObject json, ItemStack stack) {
-        Multimap<Attribute, AttributeModifier> mainHand = stack.getAttributeModifiers(EquipmentSlot.MAINHAND);
-        JsonArray slots = new JsonArray();
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
-            Multimap<Attribute, AttributeModifier> modifiers =
-                slot == EquipmentSlot.MAINHAND ? mainHand : stack.getAttributeModifiers(slot);
-            if (modifiers.isEmpty()) {
-                continue;
-            }
-            JsonObject slotJson = new JsonObject();
-            slotJson.addProperty("slot", slot.getName());
-            JsonArray values = new JsonArray();
-            modifiers.entries().stream()
-                .sorted(Comparator
-                    .comparing((Map.Entry<Attribute, AttributeModifier> entry) -> attributeId(entry.getKey()))
-                    .thenComparing(entry -> entry.getValue().getId().toString()))
-                .forEach(entry -> values.add(attributeModifier(entry.getKey(), entry.getValue())));
-            slotJson.add("modifiers", values);
-            slots.add(slotJson);
-        }
-        json.add("attribute_modifiers", slots);
-
-        if (mainHand.containsKey(Attributes.ATTACK_DAMAGE) || mainHand.containsKey(Attributes.ATTACK_SPEED)) {
-            JsonObject combat = new JsonObject();
-            addModifierSummary(combat, "attack_damage_modifier", mainHand.get(Attributes.ATTACK_DAMAGE));
-            addModifierSummary(combat, "attack_speed_modifier", mainHand.get(Attributes.ATTACK_SPEED));
-            combat.addProperty("attack_damage",
-                equippedValue(Attributes.ATTACK_DAMAGE, 1.0D, mainHand.get(Attributes.ATTACK_DAMAGE)));
-            combat.addProperty("attack_speed",
-                equippedValue(Attributes.ATTACK_SPEED, 4.0D, mainHand.get(Attributes.ATTACK_SPEED)));
-            json.add("combat", combat);
-        }
-    }
-
-    private static void addEquipment(JsonObject json, Item item) {
-        if (item instanceof Equipable equipable) {
-            json.addProperty("equipment_slot", equipable.getEquipmentSlot().getName());
-        }
-        if (!(item instanceof ArmorItem armorItem)) {
-            return;
-        }
-
-        JsonObject armor = new JsonObject();
-        armor.addProperty("type", armorItem.getType().getName());
-        armor.addProperty("slot", armorItem.getEquipmentSlot().getName());
-        armor.addProperty("material", armorItem.getMaterial().getName());
-        armor.addProperty("defense", armorItem.getDefense());
-        armor.addProperty("toughness", armorItem.getToughness());
-        armor.addProperty("knockback_resistance", armorItem.getMaterial().getKnockbackResistance());
-        armor.addProperty("enchantment_value", armorItem.getEnchantmentValue());
-        armor.add("repair_items", ingredientItems(armorItem.getMaterial().getRepairIngredient()));
-        json.add("armor", armor);
-    }
-
-    private static void addFood(JsonObject json, Item item) {
-        FoodProperties properties = item.getFoodProperties();
-        if (properties == null) {
-            return;
-        }
-
-        JsonObject food = new JsonObject();
-        food.addProperty("nutrition", properties.getNutrition());
-        food.addProperty("saturation_modifier", properties.getSaturationModifier());
-        food.addProperty("meat", properties.isMeat());
-        food.addProperty("always_edible", properties.canAlwaysEat());
-        food.addProperty("fast_food", properties.isFastFood());
-        JsonArray effects = new JsonArray();
-        for (Pair<MobEffectInstance, Float> pair : properties.getEffects()) {
-            MobEffectInstance instance = pair.getFirst();
-            ResourceLocation effectId = BuiltInRegistries.MOB_EFFECT.getKey(instance.getEffect());
-            JsonObject effect = new JsonObject();
-            if (effectId != null) {
-                effect.addProperty("effect", effectId.toString());
-            }
-            effect.addProperty("probability", pair.getSecond());
-            effect.addProperty("duration_ticks", instance.getDuration());
-            effect.addProperty("amplifier", instance.getAmplifier());
-            effect.addProperty("ambient", instance.isAmbient());
-            effect.addProperty("visible", instance.isVisible());
-            effect.addProperty("show_icon", instance.showIcon());
-            effects.add(effect);
-        }
-        food.add("effects", effects);
-        json.add("food", food);
-    }
-
-    private static LinkedHashSet<String> classifyItem(Item item, Collection<String> itemTags) {
-        LinkedHashSet<String> types = new LinkedHashSet<>();
-        if (item instanceof BlockItem) types.add("block_item");
-        if (item instanceof PickaxeItem) types.add("pickaxe");
-        if (item instanceof AxeItem) types.add("axe");
-        if (item instanceof ShovelItem) types.add("shovel");
-        if (item instanceof HoeItem) types.add("hoe");
-        if (item instanceof SwordItem) types.add("sword");
-        if (item instanceof ShearsItem) types.add("shears");
-        if (item instanceof BowItem) types.add("bow");
-        if (item instanceof CrossbowItem) types.add("crossbow");
-        if (item instanceof TridentItem) types.add("trident");
-        if (item instanceof FishingRodItem) types.add("fishing_rod");
-        if (item instanceof ShieldItem) types.add("shield");
-        if (item instanceof ArmorItem) types.add("armor");
-        if (item instanceof ElytraItem) types.add("elytra");
-        if (item instanceof ProjectileWeaponItem) types.add("projectile_weapon");
-        if (item instanceof DiggerItem) types.add("mining_tool");
-        if (item instanceof TieredItem) types.add("tiered");
-        if (item.isEdible()) types.add("food");
-        if (item.canBeDepleted()) types.add("damageable");
-
-        for (String tag : itemTags) {
-            String path = resourcePath(tag);
-            int toolsIndex = path.indexOf("tools/");
-            if (toolsIndex >= 0 && toolsIndex + 6 < path.length()) {
-                String taggedType = path.substring(toolsIndex + 6);
-                int slash = taggedType.indexOf('/');
-                if (slash >= 0) {
-                    taggedType = taggedType.substring(0, slash);
-                }
-                types.add(normalizeToolName(taggedType));
-            }
-        }
-        return types;
-    }
-
-    private static String primaryType(Set<String> types) {
-        List<String> priority = List.of(
-            "pickaxe", "axe", "shovel", "hoe", "sword", "bow", "crossbow", "trident",
-            "shears", "fishing_rod", "shield", "armor", "elytra", "block_item", "food",
-            "projectile_weapon", "mining_tool", "tiered", "damageable"
-        );
-        for (String candidate : priority) {
-            if (types.contains(candidate)) {
-                return candidate;
-            }
-        }
-        return types.iterator().next();
-    }
-
-    private static boolean isToolType(String type) {
-        return Set.of(
-            "pickaxe", "axe", "shovel", "hoe", "sword", "bow", "crossbow", "trident",
-            "shears", "fishing_rod", "mining_tool", "projectile_weapon"
-        ).contains(type);
-    }
-
-    private static JsonArray ingredientItems(Ingredient ingredient) {
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (ItemStack ingredientStack : ingredient.getItems()) {
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(ingredientStack.getItem());
-            if (id != null) {
-                ids.add(id.toString());
-            }
-        }
-        return strings(ids.stream().sorted().toList());
-    }
-
-    private static JsonObject attributeModifier(Attribute attribute, AttributeModifier modifier) {
-        JsonObject json = new JsonObject();
-        json.addProperty("attribute", attributeId(attribute));
-        json.addProperty("id", modifier.getId().toString());
-        json.addProperty("name", modifier.getName());
-        json.addProperty("amount", modifier.getAmount());
-        json.addProperty("operation", modifier.getOperation().name().toLowerCase(Locale.ROOT));
-        json.addProperty("operation_id", modifier.getOperation().toValue());
-        return json;
-    }
-
-    private static String attributeId(Attribute attribute) {
-        ResourceLocation id = BuiltInRegistries.ATTRIBUTE.getKey(attribute);
-        return id == null ? "unregistered:unknown" : id.toString();
-    }
-
-    private static void addModifierSummary(
-        JsonObject target,
-        String name,
-        Collection<AttributeModifier> modifiers
-    ) {
-        if (modifiers.isEmpty()) {
-            return;
-        }
-        double addition = modifiers.stream()
-            .filter(modifier -> modifier.getOperation() == AttributeModifier.Operation.ADDITION)
-            .mapToDouble(AttributeModifier::getAmount)
-            .sum();
-        target.addProperty(name, addition);
-    }
-
-    static double equippedValue(Attribute attribute, double playerBase, Collection<AttributeModifier> modifiers) {
-        if (modifiers.isEmpty()) {
-            return attribute.sanitizeValue(playerBase);
-        }
-        AttributeInstance equipped = new AttributeInstance(attribute, ignored -> {});
-        equipped.setBaseValue(playerBase);
-        for (AttributeModifier modifier : modifiers) {
-            equipped.removeModifier(modifier);
-            equipped.addTransientModifier(modifier);
-        }
-        return equipped.getValue();
-    }
-
-    private static String vanillaTierId(Tier tier) {
-        if (tier == Tiers.WOOD) return "minecraft:wood";
-        if (tier == Tiers.STONE) return "minecraft:stone";
-        if (tier == Tiers.IRON) return "minecraft:iron";
-        if (tier == Tiers.DIAMOND) return "minecraft:diamond";
-        if (tier == Tiers.NETHERITE) return "minecraft:netherite";
-        if (tier == Tiers.GOLD) return "minecraft:gold";
-        return null;
     }
 
     private static String resourcePath(String id) {

@@ -4,87 +4,103 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
-
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import net.minecraft.block.Block;
+import net.minecraft.init.Blocks;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fluids.FluidRegistry;
+import net.minecraftforge.oredict.OreDictionary;
+import java.util.*;
 
 public final class TagStage extends OnceStage {
     public static final String ID = "tags";
+    @Override public String id() { return ID; }
 
-    @Override
-    public String id() {
-        return ID;
+    static String idFor(String name) {
+        return "forge:oredict/" + ClassicStacks.path(name.replaceAll("([a-z0-9])([A-Z])", "$1_$2"));
     }
 
-    @Override
-    protected void run(ExportContext context) throws Exception {
-        Map<String, Registry<?>> registries = new LinkedHashMap<>();
-        BuiltInRegistries.REGISTRY.forEach(registry -> registries.put(registry.key().location().toString(), registry));
-        if (context.minecraft().level != null) {
-            context.minecraft().level.registryAccess().registries()
-                .forEach(entry -> registries.put(entry.key().location().toString(), entry.value()));
-        }
-
-        JsonArray registryData = new JsonArray();
-        registries.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
-            JsonObject registryJson = exportUnknownRegistry(context, entry.getKey(), entry.getValue());
-            if (registryJson.getAsJsonArray("tags").size() > 0) {
-                registryData.add(registryJson);
-            }
-        });
-        JsonObject root = new JsonObject();
-        root.addProperty("schema_version", "mcmods-tags/v1");
-        root.addProperty("registry_count", registryData.size());
-        root.add("registries", registryData);
-        context.writeJson("tags/tags.json", root);
-        context.report().addCount(ID, "registries", registryData.size());
-    }
-
-    private static <T> JsonObject exportTypedRegistry(ExportContext context, String registryId, Registry<T> registry) {
-        JsonObject output = new JsonObject();
-        output.addProperty("registry", registryId);
+    static JsonArray tags(ItemStack stack) {
         JsonArray tags = new JsonArray();
-        registry.getTags().sorted(Comparator.comparing(pair -> pair.getFirst().location().toString())).forEach(pair -> {
-            TagKey<T> key = pair.getFirst();
-            HolderSet.Named<T> holders = pair.getSecond();
-            JsonObject tag = new JsonObject();
-            tag.addProperty("id", key.location().toString());
-            JsonArray values = new JsonArray();
-            for (Holder<T> holder : holders) {
-                ResourceLocation id = holder.unwrapKey().map(resourceKey -> resourceKey.location()).orElseGet(() -> registry.getKey(holder.value()));
-                if (id != null) {
-                    values.add(id.toString());
+        if (stack.isEmpty()) return tags;
+        Arrays.stream(OreDictionary.getOreIDs(stack)).mapToObj(OreDictionary::getOreName)
+            .map(TagStage::idFor).distinct().sorted().forEach(tags::add);
+        return tags;
+    }
+
+    static String equivalent(List<?> alternatives) {
+        if (alternatives.isEmpty()) return null;
+        ItemStack first = (ItemStack) alternatives.get(0);
+        return Arrays.stream(OreDictionary.getOreIDs(first)).mapToObj(OreDictionary::getOreName)
+            .sorted().filter(name -> {
+                List<ItemStack> values = OreDictionary.getOres(name, false);
+                if (values.size() != alternatives.size()) return false;
+                List<ItemStack> remaining = new ArrayList<>(values);
+                for (Object candidate : alternatives) {
+                    ItemStack stack = (ItemStack) candidate;
+                    Optional<ItemStack> match = remaining.stream().filter(other ->
+                        ItemStack.areItemsEqual(other, stack) && ItemStack.areItemStackTagsEqual(other, stack)).findFirst();
+                    if (!match.isPresent()) return false;
+                    remaining.remove(match.get());
                 }
-            }
-            tag.add("values", values);
-            tag.addProperty("value_count", values.size());
-            boolean relevant = context.matches(key.location());
-            if (!relevant) {
-                for (int index = 0; index < values.size(); index++) {
-                    if (context.matches(new ResourceLocation(values.get(index).getAsString()))) {
-                        relevant = true;
-                        break;
+                return true;
+            }).map(TagStage::idFor).findFirst().orElse(null);
+    }
+
+    @Override protected void run(ExportContext context) throws Exception {
+        JsonArray items = new JsonArray(), blocks = new JsonArray(), fluids = new JsonArray();
+        for (String name : new TreeSet<>(Arrays.asList(OreDictionary.getOreNames()))) {
+            Set<String> itemIds = new TreeSet<>(), blockIds = new TreeSet<>();
+            try {
+                for (ItemStack raw : OreDictionary.getOres(name, false)) {
+                    for (ItemStack stack : context.stacks().expand(raw)) {
+                        ResourceLocation id = context.stacks().id(stack);
+                        itemIds.add(id.toString());
+                        Block block = Block.getBlockFromItem(stack.getItem());
+                        if (block != Blocks.AIR) blockIds.add(block.getRegistryName() + id.getPath()
+                            .substring(stack.getItem().getRegistryName().getPath().length()));
                     }
                 }
-            }
-            if (relevant) {
-                tags.add(tag);
-            }
+                append(context, items, idFor(name), itemIds, name);
+                append(context, blocks, idFor(name), blockIds, name);
+            } catch (Throwable failure) { context.report().error(ID, "ore", failure); }
+        }
+        new TreeMap<>(FluidRegistry.getRegisteredFluids()).forEach((name, fluid) -> {
+            ResourceLocation id = ClassicStacks.fluidId(fluid);
+            append(context, fluids, "forge:fluids/" + ClassicStacks.path(name),
+                Collections.singleton(id.toString()), null);
         });
-        output.add("tags", tags);
-        output.addProperty("tag_count", tags.size());
-        return output;
+        JsonArray registries = new JsonArray();
+        registry(registries, "minecraft:item", items);
+        registry(registries, "minecraft:block", blocks);
+        registry(registries, "minecraft:fluid", fluids);
+        JsonObject root = new JsonObject();
+        root.addProperty("schema_version", "mcmods-tags/v1");
+        root.addProperty("registry_count", registries.size());
+        root.add("registries", registries);
+        context.writeJson("tags/tags.json", root);
+        context.report().addCount(ID, "registries", registries.size());
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static JsonObject exportUnknownRegistry(ExportContext context, String registryId, Registry<?> registry) {
-        return exportTypedRegistry(context, registryId, (Registry) registry);
+    static void append(ExportContext context, JsonArray tags, String id, Set<String> values, String oreName) {
+        if (values.isEmpty() || (!context.matches(new ResourceLocation(id)) &&
+            values.stream().map(ResourceLocation::new).noneMatch(context::matches))) return;
+        JsonObject row = new JsonObject();
+        row.addProperty("id", id);
+        if (oreName != null) row.addProperty("ore_dictionary_name", oreName);
+        JsonArray array = new JsonArray();
+        values.forEach(array::add);
+        row.add("values", array);
+        row.addProperty("value_count", array.size());
+        tags.add(row);
+    }
+
+    private static void registry(JsonArray registries, String key, JsonArray tags) {
+        if (tags.size() == 0) return;
+        JsonObject row = new JsonObject();
+        row.addProperty("registry", key);
+        row.addProperty("tag_count", tags.size());
+        row.add("tags", tags);
+        registries.add(row);
     }
 }

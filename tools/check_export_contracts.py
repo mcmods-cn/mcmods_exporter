@@ -102,12 +102,13 @@ def main():
         except Exception as error:
             observations.append({"test": name, "status": "FAIL", "reason": type(error).__name__})
 
-    def fabric_jei_entrypoint_registered():
-        metadata = load(ROOT / "fabric/src/main/resources/fabric.mod.json")
-        plugins = metadata["entrypoints"].get("jei_mod_plugin", [])
-        require(plugins.count("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin") == 1, "Fabric must register exactly one exporter JEI runtime plugin")
+    def forge_jei_entrypoint_registered():
+        metadata = load(ROOT / "forge/src/main/resources/mcmod.info")[0]
+        plugin = (ROOT / "common/src/main/java/cn/mcmod/wiki/exporter/compat/jei/McModsJeiPlugin.java").read_text(encoding="utf-8")
+        require("jei" in metadata["dependencies"] and "@JEIPlugin" in plugin and "implements IModPlugin" in plugin
+                and "onRuntimeAvailable(IJeiRuntime" in plugin, "Forge must register the JEI runtime plugin")
 
-    record("fabric:exporter-jei-runtime-entrypoint", fabric_jei_entrypoint_registered)
+    record("forge:exporter-jei-runtime-entrypoint", forge_jei_entrypoint_registered)
 
     for name, (schema_file, source_file, export_file, definition) in CONTRACTS.items():
         schema = load(ROOT / "schema" / schema_file)
@@ -117,7 +118,8 @@ def main():
         expected = (schema["$defs"][definition] if definition else schema)["properties"]["schema_version"]["const"]
 
         def version_matches_source():
-            source = (ROOT / "common/src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text()
+            module = "forge" if source_file == "JeiRecipeGuiStage.java" else "common"
+            source = (ROOT / module / "src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text(encoding="utf-8")
             versions = re.findall(r'addProperty\("schema_version",\s*"([^"]+)"\)', source)
             require(expected in versions, f"Schema {expected} has no matching runtime writer; found {versions}")
 
@@ -314,8 +316,8 @@ def main():
 
         def actual_complete_supported_export():
             manifest = export_document(export_root, "manifest.json")
-            require(manifest["minecraft_version"] == "1.20.1", "Sample requires this repository's supported Minecraft version")
-            require(manifest["loader"] in ["fabric", "forge"], "Sample requires a currently supported loader")
+            require(manifest["minecraft_version"] == "1.12.2", "Sample requires this repository's supported Minecraft version")
+            require(manifest["loader"] == "forge", "Sample requires a currently supported loader")
             require(manifest["status"] == "complete" and manifest["error_count"] == 0, "Game export is incomplete or contains exporter errors; inspect original game evidence")
             require(manifest["configuration"]["profile"] == "all", "Full contract validation requires the all profile")
             require(not manifest["errors"] and manifest["stages"] and all(stage["status"] == "complete" for stage in manifest["stages"]),

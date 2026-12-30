@@ -4,11 +4,11 @@ import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.LoadingOverlay;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.client.network.NetHandlerPlayClient;
+import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -23,12 +23,12 @@ final class ExportJob {
     private static final DateTimeFormatter DIRECTORY_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT);
 
     private final ExportConfig config;
-    private final Consumer<Component> notifier;
+    private final Consumer<ITextComponent> notifier;
     private final Deque<ExportStage> stages;
     private final int stageCount;
-    private final ClientLevel sourceLevel;
-    private final ClientPacketListener sourceConnection;
-    private final ResourceManager sourceServerResources;
+    private final WorldClient sourceLevel;
+    private final NetHandlerPlayClient sourceConnection;
+    private final IntegratedServer sourceServer;
     private final ExportContext context;
     private final Path archive;
     private final ExportPackage packaging;
@@ -38,19 +38,19 @@ final class ExportJob {
     private Phase phase = Phase.COLLECTING;
     private long workSteps;
 
-    ExportJob(Minecraft minecraft, ExportConfig config, Consumer<Component> notifier) throws IOException {
+    ExportJob(Minecraft minecraft, ExportConfig config, Consumer<ITextComponent> notifier) throws IOException {
         this.config = config;
         this.notifier = notifier;
-        this.sourceLevel = minecraft.level;
+        this.sourceLevel = minecraft.world;
         this.sourceConnection = minecraft.getConnection();
-        var server = minecraft.getSingleplayerServer();
-        this.sourceServerResources = server == null ? null : server.getResourceManager();
+        IntegratedServer server = minecraft.getIntegratedServer();
+        this.sourceServer = server;
         String base = ExportArchives.modSetName(config.namespaces()) + "-" + DIRECTORY_TIME.format(LocalDateTime.now());
         ExportArchives.Destination paths = ExportArchives.reserve(config.outputRoot(), base);
         Path root = paths.staging();
         this.archive = paths.archive();
         this.output = root;
-        ExportReport report = new ExportReport(minecraft.gameDirectory.toPath().resolve("logs"), root, archive.getFileName().toString());
+        ExportReport report = new ExportReport(minecraft.gameDir.toPath().resolve("logs"), root, archive.getFileName().toString());
         try {
             this.context = new ExportContext(minecraft, config, root, report);
             ExportPipeline.Selection pipeline = ExportPipeline.create(config);
@@ -91,7 +91,7 @@ final class ExportJob {
                 context.report().finish(false);
                 packaging.prepare(manifest(archive.getFileName().toString()));
                 phase = Phase.PACKAGING;
-                notify(Component.literal("[mcmods_exporter] 正在打包。"));
+                notify(new TextComponentString("[mcmods_exporter] 正在打包。"));
                 return;
             }
             ExportStage stage = stages.getFirst();
@@ -101,23 +101,23 @@ final class ExportJob {
                     stageStarted = true;
                     context.report().stageStarted(stage.id());
                     stage.start(context);
-                    notify(Component.literal("[mcmods_exporter] 开始: " + stage.id()));
+                    notify(new TextComponentString("[mcmods_exporter] 开始: " + stage.id()));
                 }
                 StageResult result = stage.step(context);
                 workSteps++;
                 if (result == StageResult.DONE) {
                     context.report().stageFinished(stage.id());
-                    notify(Component.literal("[mcmods_exporter] 完成: " + stage.id()));
+                    notify(new TextComponentString("[mcmods_exporter] 完成: " + stage.id()));
                     stages.removeFirst();
                     stageStarted = false;
-                } else if (workSteps % 100 == 0 && !stage.progress().isBlank()) {
-                    notify(Component.literal("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
+                } else if (workSteps % 100 == 0 && !stage.progress().trim().isEmpty()) {
+                    notify(new TextComponentString("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
                 }
             } catch (Throwable throwable) {
                 discardStage(stage, throwable);
                 ExportReport.rethrowFatal(throwable);
                 context.report().stageFailed(stage.id(), throwable);
-                notify(Component.literal("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
+                notify(new TextComponentString("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
                 stages.removeFirst();
                 stageStarted = false;
             } finally {
@@ -127,11 +127,10 @@ final class ExportJob {
     }
 
     private boolean sourceIsActive() {
-        var minecraft = context.minecraft();
-        var server = minecraft.getSingleplayerServer();
-        return minecraft.level == sourceLevel && minecraft.getConnection() == sourceConnection
-            && !(minecraft.getOverlay() instanceof LoadingOverlay)
-            && (server == null ? null : server.getResourceManager()) == sourceServerResources;
+        Minecraft minecraft = context.minecraft();
+        IntegratedServer server = minecraft.getIntegratedServer();
+        return minecraft.world == sourceLevel && minecraft.getConnection() == sourceConnection
+            && server == sourceServer;
     }
 
     private void publishArchive() {
@@ -188,14 +187,14 @@ final class ExportJob {
             context.report().closeDiagnostics();
         }
         if (packaged) {
-            notify(Component.literal("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
+            notify(new TextComponentString("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
             if (!clientStopping && config.exitAfterExport() && sourceIsActive()) {
-                context.minecraft().stop();
+                context.minecraft().shutdown();
             }
         } else if (cancelled) {
-            notify(Component.literal("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
+            notify(new TextComponentString("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
         } else {
-            notify(Component.literal("[mcmods_exporter] 无法生成 ZIP。请检查输出目录和本地游戏日志。"));
+            notify(new TextComponentString("[mcmods_exporter] 无法生成 ZIP。请检查输出目录和本地游戏日志。"));
         }
     }
 
@@ -222,22 +221,23 @@ final class ExportJob {
     }
 
     String status() {
-        return switch (phase) {
-            case COLLECTING -> stages.isEmpty() ? "running stage=packaging"
+        switch (phase) {
+            case COLLECTING: return stages.isEmpty() ? "running stage=packaging"
                 : "running stage=" + stages.getFirst().id()
                     + " (" + (stageCount - stages.size() + 1) + "/" + stageCount + ")";
-            case PACKAGING -> "running stage=packaging";
-            case PUBLISHED -> "running stage=cleanup";
-            case RETAINING -> "running stage=retaining_staging";
-            case FINISHED -> "idle";
-        };
+            case PACKAGING: return "running stage=packaging";
+            case PUBLISHED: return "running stage=cleanup";
+            case RETAINING: return "running stage=retaining_staging";
+            case FINISHED: return "idle";
+        }
+        throw new AssertionError(phase);
     }
 
     Path output() {
         return output;
     }
 
-    private void notify(Component message) {
+    private void notify(ITextComponent message) {
         try {
             notifier.accept(message);
         } catch (Throwable failure) {

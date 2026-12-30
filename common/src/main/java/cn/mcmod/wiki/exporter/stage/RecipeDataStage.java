@@ -4,13 +4,14 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.AbstractCookingRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.Recipe;
-import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.crafting.FurnaceRecipes;
+import net.minecraft.item.crafting.Ingredient;
+import net.minecraft.item.crafting.IRecipe;
+import net.minecraftforge.common.crafting.IShapedRecipe;
+import java.util.Map;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,18 +27,18 @@ public final class RecipeDataStage extends OnceStage {
 
     @Override
     protected void run(ExportContext context) throws Exception {
-        List<Recipe<?>> recipes = new ArrayList<>(context.minecraft().level.getRecipeManager().getRecipes());
-        recipes.sort(Comparator.comparing(recipe -> recipe.getId().toString()));
+        List<IRecipe> recipes = new ArrayList<>(ForgeRegistries.RECIPES.getValuesCollection());
+        recipes.sort(Comparator.comparing(recipe -> recipe.getRegistryName().toString()));
         JsonArray data = new JsonArray();
         int selectedRecipeCount = 0;
         int excludedRecipeTypeCount = 0;
         int templateOnlyRecipeTypeCount = 0;
-        for (Recipe<?> recipe : recipes) {
-            if (!context.matches(recipe.getId())) {
+        for (IRecipe recipe : recipes) {
+            if (!context.matches(recipe.getRegistryName())) {
                 continue;
             }
             selectedRecipeCount++;
-            String recipeTypeId = recipeTypeId(recipe);
+            String recipeTypeId = "minecraft:crafting";
             if (context.config().excludesRecipeType(recipeTypeId)) {
                 excludedRecipeTypeCount++;
                 continue;
@@ -49,8 +50,41 @@ public final class RecipeDataStage extends OnceStage {
             try {
                 data.add(recipeJson(context, recipe));
             } catch (Throwable throwable) {
-                context.report().error(ID, recipe.getId(), throwable);
+                context.report().error(ID, recipe.getRegistryName(), throwable);
             }
+        }
+        FurnaceRecipes furnace = FurnaceRecipes.instance();
+        List<Map.Entry<ItemStack, ItemStack>> smelts = new ArrayList<>(furnace.getSmeltingList().entrySet());
+        smelts.sort(Comparator.comparing(e -> e.getKey().serializeNBT().toString() + e.getValue().serializeNBT()));
+        for (Map.Entry<ItemStack, ItemStack> entry : smelts) {
+            ItemStack output = entry.getValue();
+            if (output.isEmpty() || !context.matches(output.getItem().getRegistryName())) continue;
+            selectedRecipeCount++;
+            String type = "minecraft:smelting";
+            if (context.config().excludesRecipeType(type)) { excludedRecipeTypeCount++; continue; }
+            if (context.config().exportsRecipeTypeTemplatesOnly(type)) { templateOnlyRecipeTypeCount++; continue; }
+            try {
+                JsonObject row = new JsonObject();
+                ResourceLocation id = new ResourceLocation(output.getItem().getRegistryName().getNamespace(),
+                    "smelting/__generated/" + ClassicStacks.digest(entry.getKey().serializeNBT().toString() + output.serializeNBT()));
+                row.addProperty("id", id.toString());
+                row.addProperty("recipe_id_canonical", false);
+                row.addProperty("recipe_id_source", "generated_smelting");
+                RecipeSourceMetadata.add(row, id, "recipe_id_namespace");
+                row.addProperty("type", type);
+                RecipeLayoutNormalizer.writeType(row, type);
+                JsonArray alternatives = new JsonArray();
+                for (ItemStack stack : context.stacks().expand(entry.getKey())) alternatives.add(context.stackJson(stack));
+                JsonObject input = new JsonObject();
+                input.add("alternatives", alternatives);
+                input.addProperty("alternative_count", alternatives.size());
+                JsonArray inputs = new JsonArray();
+                inputs.add(input);
+                row.add("ingredients", inputs);
+                row.add("result", context.stackJson(output));
+                row.addProperty("experience", furnace.getSmeltingExperience(output));
+                data.add(row);
+            } catch (Throwable failure) { context.report().error(ID, "smelting", failure); }
         }
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-recipes/v2");
@@ -65,42 +99,34 @@ public final class RecipeDataStage extends OnceStage {
         context.report().addCount(ID, "template_only_recipes_omitted", templateOnlyRecipeTypeCount);
     }
 
-    private static JsonObject recipeJson(ExportContext context, Recipe<?> recipe) {
+    private static JsonObject recipeJson(ExportContext context, IRecipe recipe) {
         JsonObject json = new JsonObject();
-        json.addProperty("id", recipe.getId().toString());
-        RecipeSourceMetadata.add(json, recipe.getId(), "recipe_id_namespace");
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-        ResourceLocation serializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
-        json.addProperty("type", type == null ? recipe.getType().toString() : type.toString());
-        if (serializer != null) {
-            json.addProperty("serializer", serializer.toString());
-        }
+        json.addProperty("id", recipe.getRegistryName().toString());
+        RecipeSourceMetadata.add(json, recipe.getRegistryName(), "recipe_id_namespace");
+        json.addProperty("type", "minecraft:crafting");
         RecipeLayoutNormalizer.write(json, recipe);
         json.addProperty("group", recipe.getGroup());
-        json.addProperty("special", recipe.isSpecial());
-        json.addProperty("incomplete", recipe.isIncomplete());
+        json.addProperty("special", recipe.isDynamic());
+        json.addProperty("incomplete", recipe.getIngredients().isEmpty() || recipe.getIngredients().stream().anyMatch(value -> value != Ingredient.EMPTY && value.getMatchingStacks().length == 0));
 
         JsonArray ingredients = new JsonArray();
         for (Ingredient ingredient : recipe.getIngredients()) {
             JsonObject ingredientJson = new JsonObject();
             JsonArray alternatives = new JsonArray();
-            for (ItemStack stack : ingredient.getItems()) {
-                alternatives.add(ExportContext.stackJson(stack));
+            for (ItemStack stack : ingredient.getMatchingStacks()) {
+                for (ItemStack value : context.stacks().expand(stack)) alternatives.add(context.stackJson(value));
             }
             ingredientJson.add("alternatives", alternatives);
             ingredientJson.addProperty("alternative_count", alternatives.size());
             ingredients.add(ingredientJson);
         }
         json.add("ingredients", ingredients);
-        json.add("result", ExportContext.stackJson(recipe.getResultItem(context.minecraft().level.registryAccess())));
+        json.add("result", context.stackJson(recipe.getRecipeOutput()));
 
-        if (recipe instanceof ShapedRecipe shaped) {
-            json.addProperty("width", shaped.getWidth());
-            json.addProperty("height", shaped.getHeight());
-        }
-        if (recipe instanceof AbstractCookingRecipe cooking) {
-            json.addProperty("cooking_time_ticks", cooking.getCookingTime());
-            json.addProperty("experience", cooking.getExperience());
+        if (recipe instanceof IShapedRecipe) {
+            IShapedRecipe shaped = (IShapedRecipe) recipe;
+            if (shaped.getRecipeWidth() > 0) json.addProperty("width", shaped.getRecipeWidth());
+            if (shaped.getRecipeHeight() > 0) json.addProperty("height", shaped.getRecipeHeight());
         }
         JsonObject parameters = RecipeParameterExtractor.extract(recipe);
         json.addProperty("parameter_count", parameters.size());
@@ -108,8 +134,4 @@ public final class RecipeDataStage extends OnceStage {
         return json;
     }
 
-    private static String recipeTypeId(Recipe<?> recipe) {
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-        return type == null ? recipe.getType().toString() : type.toString();
-    }
 }

@@ -7,39 +7,40 @@ import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
-import cn.mcmod.wiki.exporter.util.ProbabilityText;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import mezz.jei.api.constants.VanillaTypes;
-import mezz.jei.api.gui.IRecipeLayoutDrawable;
-import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
-import mezz.jei.api.gui.ingredient.IRecipeSlotView;
+import net.minecraft.item.crafting.IRecipe;
+import mezz.jei.api.recipe.IRecipeWrapper;
+import mezz.jei.api.recipe.wrapper.ICraftingRecipeWrapper;
+import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import mezz.jei.api.ingredients.VanillaTypes;
+import mezz.jei.api.gui.IDrawable;
 import mezz.jei.api.ingredients.IIngredientHelper;
-import mezz.jei.api.ingredients.ITypedIngredient;
-import mezz.jei.api.ingredients.subtypes.UidContext;
-import mezz.jei.api.recipe.IRecipeManager;
-import mezz.jei.api.recipe.RecipeType;
-import mezz.jei.api.recipe.category.IRecipeCategory;
-import mezz.jei.api.runtime.IJeiRuntime;
-import net.minecraft.client.renderer.Rect2i;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Recipe;
+import mezz.jei.api.recipe.IIngredientType;
+import mezz.jei.api.IRecipeRegistry;
+import mezz.jei.api.recipe.IRecipeCategory;
+import mezz.jei.api.ingredients.IIngredientRegistry;
+import mezz.jei.api.IJeiRuntime;
+import java.awt.Rectangle;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.item.ItemStack;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Exports one ingredient-free GUI background per layout template together with
@@ -49,8 +50,25 @@ import java.util.Set;
  */
 public final class JeiRecipeGuiStage implements ExportStage {
     public static final String ID = "jei_recipe_gui";
-    private static final int PADDING = 4;
-    private static final int IMAGE_SCALE = 4;
+    private static final int IMAGE_SCALE = 1;
+
+    @FunctionalInterface
+    interface BackgroundRenderer {
+        BufferedImage render(int width, int height, Runnable draw) throws Exception;
+    }
+
+    private final BackgroundRenderer renderer;
+    private final Function<ExportContext, String> renderLocale;
+
+    public JeiRecipeGuiStage() {
+        this(OffscreenRenderer::renderJei,
+            context -> context.minecraft().getLanguageManager().getCurrentLanguage().getLanguageCode().toLowerCase(Locale.ROOT));
+    }
+
+    JeiRecipeGuiStage(BackgroundRenderer renderer, Function<ExportContext, String> renderLocale) {
+        this.renderer = renderer;
+        this.renderLocale = renderLocale;
+    }
 
     private final List<Entry> entries = new ArrayList<>();
     private final Set<String> renderedTemplates = new HashSet<>();
@@ -71,7 +89,6 @@ public final class JeiRecipeGuiStage implements ExportStage {
     }
 
     @Override
-    @SuppressWarnings({"rawtypes", "unchecked", "removal"})
     public void start(ExportContext context) throws Exception {
         entries.clear();
         renderedTemplates.clear();
@@ -89,50 +106,18 @@ public final class JeiRecipeGuiStage implements ExportStage {
             context.report().addCount(ID, "runtime_unavailable", 1);
             return;
         }
-        List<RecipeType<?>> types = runtime.getJeiHelpers().getAllRecipeTypes()
-            .sorted(Comparator.comparing(type -> type.getUid().toString()))
-            .toList();
-        List<Entry> discovered = new ArrayList<>();
-        int ordinal = 0;
-        for (RecipeType type : types) {
-            IRecipeCategory category = runtime.getRecipeManager().getRecipeCategory(type);
-            List<?> recipes = runtime.getRecipeManager().createRecipeLookup(type).includeHidden().get().toList();
-            int localIndex = 0;
-            for (Object recipe : recipes) {
-                ResourceLocation registeredId = registeredRecipeId(context, type, category, recipe);
-                int recipeIndexInCategory = localIndex++;
-                boolean canonicalRecipeId = registeredId != null;
-                ResourceLocation recipeId = canonicalRecipeId
-                    ? registeredId
-                    : generatedRecipeId(type, recipeIndexInCategory);
-                String recipeIdSource = canonicalRecipeId
-                    ? recipeIdSource(recipe, registeredId)
-                    : "generated_index";
-                Entry exportEntry = new Entry(
-                    ordinal++,
-                    type,
-                    category,
-                    recipe,
-                    recipeIndexInCategory,
-                    recipeId,
-                    recipeIdSource,
-                    canonicalRecipeId,
-                    underlyingRecipeTypeId(recipe)
-                );
-                discovered.add(exportEntry);
-            }
-        }
+        List<Entry> discovered = discover(context, runtime.getRecipeRegistry());
 
         List<JeiRecipeSelection.Candidate> candidates = discovered.stream()
-            .filter(entry -> !context.config().excludesRecipeType(entry.type.getUid().toString()))
+            .filter(entry -> !context.config().excludesRecipeType(entry.type.toString()))
             .map(entry -> new JeiRecipeSelection.Candidate(
                 entry.ordinal,
-                entry.type.getUid().toString(),
+                entry.type.toString(),
                 entry.recipeId.toString(),
                 entry.canonicalRecipeId,
                 entry.underlyingRecipeTypeId
             ))
-            .toList();
+            .collect(Collectors.toList());
         JeiRecipeSelection.Result selection = JeiRecipeSelection.select(candidates, context.config().namespaces());
         Map<String, Integer> excludedByReason = new HashMap<>();
         Map<String, Map<String, Integer>> excludedByCategory = new HashMap<>();
@@ -140,14 +125,14 @@ public final class JeiRecipeGuiStage implements ExportStage {
         Map<String, Entry> categoryRepresentatives = new HashMap<>();
         int templateOnlyPresentationCount = 0;
         for (Entry exportEntry : discovered) {
-            String categoryId = exportEntry.type.getUid().toString();
+            String categoryId = exportEntry.type.toString();
             String exclusion = context.config().excludesRecipeType(categoryId)
                 ? "configured_recipe_type_exclusion"
                 : selection.exclusions().get(exportEntry.ordinal);
             if (exclusion != null) {
                 excludedByReason.merge(exclusion, 1, Integer::sum);
                 excludedByCategory.computeIfAbsent(
-                    exportEntry.type.getUid().toString(),
+                    exportEntry.type.toString(),
                     ignored -> new HashMap<>()
                 ).merge(exclusion, 1, Integer::sum);
                 context.report().addCount(ID, "excluded_" + exclusion, 1);
@@ -166,15 +151,15 @@ public final class JeiRecipeGuiStage implements ExportStage {
             JsonObject recipeJson = new JsonObject();
             recipeJson.addProperty("recipe_type_id", categoryId);
             addRecipeIdentity(recipeJson, exportEntry);
-            RecipeLayoutNormalizer.write(recipeJson, exportEntry.recipe);
+            writeLayout(context, recipeJson, exportEntry);
             recipeJson.addProperty("recipe_key", recipeKey(exportEntry));
             recipeJson.addProperty(
                 "template_collection",
-                relative(context, templateCollectionPath(context, exportEntry.type.getUid()))
+                relative(context, templateCollectionPath(context, exportEntry.type))
             );
             recipeJson.addProperty(
                 "recipe_collection",
-                relative(context, recipeCollectionPath(context, exportEntry.type.getUid()))
+                relative(context, recipeCollectionPath(context, exportEntry.type))
             );
             recipeJson.addProperty("layout_available", false);
             recipeJson.addProperty("background_available", false);
@@ -186,25 +171,33 @@ public final class JeiRecipeGuiStage implements ExportStage {
         categoryIds.sort(String::compareTo);
         for (String categoryId : categoryIds) {
             Entry representative = categoryRepresentatives.get(categoryId);
-            RecipeType type = representative.type;
-            IRecipeCategory category = representative.category;
+            ResourceLocation type = representative.type;
+            Category category = representative.category;
             templatesByCategory.putIfAbsent(categoryId, new LinkedHashMap<>());
             recipesByCategory.putIfAbsent(categoryId, new JsonArray());
             JsonObject categoryJson = new JsonObject();
             categoryJson.addProperty("recipe_type_id", categoryId);
-            addLocalizedComponent(context, categoryJson, "title", category.getTitle());
-            categoryJson.addProperty("width", category.getWidth());
-            categoryJson.addProperty("height", category.getHeight());
+            try {
+                String title = category.value.getTitle();
+                categoryJson.addProperty("title_component", net.minecraft.util.text.ITextComponent.Serializer.componentToJson(
+                    new net.minecraft.util.text.TextComponentString(title)));
+                categoryJson.add("title_names", titleNames(title, renderLocale.apply(context)));
+            } catch (Throwable failure) {
+                context.report().error(ID, categoryId + ":title", failure);
+                categoryJson.add("title_names", new JsonObject());
+            }
+            categoryJson.addProperty("width", category.width);
+            categoryJson.addProperty("height", category.height);
             boolean templatesOnly = context.config().exportsRecipeTypeTemplatesOnly(categoryId);
             categoryJson.addProperty("export_mode", templatesOnly ? "templates_only" : "full");
             categoryJson.addProperty("recipes_omitted", templatesOnly);
             categoryJson.addProperty("source_recipe_count", categoryCounts.get(categoryId));
             categoryJson.addProperty("recipe_count", templatesOnly ? 0 : categoryCounts.get(categoryId));
-            categoryJson.addProperty("template_collection", relative(context, templateCollectionPath(context, type.getUid())));
-            categoryJson.addProperty("recipe_collection", relative(context, recipeCollectionPath(context, type.getUid())));
+            categoryJson.addProperty("template_collection", relative(context, templateCollectionPath(context, type)));
+            categoryJson.addProperty("recipe_collection", relative(context, recipeCollectionPath(context, type)));
             categoryJson.addProperty("image_scale", IMAGE_SCALE);
-            categoryJson.add("canvas", rect(0, 0, category.getWidth() + PADDING * 2, category.getHeight() + PADDING * 2));
-            JsonArray catalysts = serializeRecipeCatalysts(context, type);
+            categoryJson.add("canvas", rect(0, 0, category.width, category.height));
+            JsonArray catalysts = serializeRecipeCatalysts(context, category);
             categoryJson.addProperty("catalyst_count", catalysts.size());
             categoryJson.add("catalysts", catalysts);
             categoryIndex.add(categoryJson);
@@ -222,6 +215,75 @@ public final class JeiRecipeGuiStage implements ExportStage {
         filterSummary.add("configured_template_only_recipe_type_ids", stringArray(context.config().templateOnlyRecipeTypes()));
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Entry> discover(ExportContext context, IRecipeRegistry manager) {
+        List<Category> categories = new ArrayList<>();
+        try {
+            manager.getRecipeCategories().forEach(category -> {
+                try {
+                    ResourceLocation type = categoryId(category.getUid(), category.getModName());
+                    // Resolve IDs and paths inside the per-category boundary, before sorting.
+                    templateCollectionPath(context, type);
+                    recipeCollectionPath(context, type);
+                    IDrawable background = category.getBackground();
+                    int width = background.getWidth();
+                    int height = background.getHeight();
+                    if (width <= 0 || height <= 0) {
+                        throw new IllegalArgumentException("Invalid JEI category background");
+                    }
+                    categories.add(new Category(type, category, background, width, height));
+                } catch (Throwable failure) {
+                    context.report().error(ID, "category", failure);
+                }
+            });
+        } catch (Throwable failure) {
+            context.report().error(ID, "category_lookup", failure);
+        }
+        categories.sort(Comparator.comparing(category -> category.type.toString()));
+        List<Entry> discovered = new ArrayList<>();
+        for (Category category : categories) {
+            ResourceLocation type = category.type;
+            try {
+                Iterator<?> recipes = manager.getRecipeWrappers(category.value).iterator();
+                int index = 0;
+                while (recipes.hasNext()) {
+                    IRecipeWrapper recipe = (IRecipeWrapper) recipes.next();
+                    int localIndex = index++;
+                    try {
+                        RecipeId id = recipeId(context, category, recipe, localIndex);
+                        String underlyingType = null;
+                        try {
+                            underlyingType = underlyingRecipeTypeId(recipe);
+                        } catch (Throwable failure) {
+                            context.report().error(ID, type + ":underlying_type", failure);
+                        }
+                        discovered.add(new Entry(discovered.size(), type, category, recipe, localIndex,
+                            id.value, id.source, id.canonical, underlyingType));
+                    } catch (Throwable failure) {
+                        context.report().error(ID, type + "#" + localIndex, failure);
+                    }
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, type + ":lookup", failure);
+            }
+        }
+        return discovered;
+    }
+
+    private static void writeLayout(ExportContext context, JsonObject json, Entry entry) {
+        try {
+            IRecipe inner = unwrap(entry.recipe);
+            if (inner != null) RecipeLayoutNormalizer.write(json, inner);
+            else if (entry.recipe instanceof mezz.jei.api.recipe.wrapper.IShapedCraftingRecipeWrapper) {
+                RecipeLayoutNormalizer.writeShapedWrapper(json);
+            }
+            else RecipeLayoutNormalizer.writeType(json, entry.type.toString());
+        } catch (Throwable failure) {
+            context.report().error(ID, entry.type + ":layout_kind", failure);
+            RecipeLayoutNormalizer.write(json, null);
+        }
+    }
+
     @Override
     public StageResult step(ExportContext context) {
         if (runtime == null) {
@@ -233,7 +295,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
         }
         Entry entry = entries.get(index++);
         try {
-            boolean includeRecipeBindings = !context.config().exportsRecipeTypeTemplatesOnly(entry.type.getUid().toString());
+            boolean includeRecipeBindings = !context.config().exportsRecipeTypeTemplatesOnly(entry.type.toString());
             renderEntry(context, entry, includeRecipeBindings);
             context.report().addCount(
                 ID,
@@ -241,7 +303,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
                 1
             );
         } catch (Throwable throwable) {
-            context.report().error(ID, entry.type.getUid() + "#" + entry.index, throwable);
+            context.report().error(ID, entry.type + "#" + entry.index, throwable);
         }
         if (index >= entries.size()) {
             writeOutputs(context);
@@ -252,39 +314,26 @@ public final class JeiRecipeGuiStage implements ExportStage {
 
     @SuppressWarnings({"rawtypes", "unchecked", "removal"})
     private void renderEntry(ExportContext context, Entry entry, boolean includeRecipeBindings) throws Exception {
-        IRecipeManager recipeManager = runtime.getRecipeManager();
-        Optional layoutOptional = recipeManager.createRecipeLayoutDrawable(
-            entry.category,
-            entry.recipe,
-            runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup()
-        );
-        if (layoutOptional.isEmpty()) {
-            throw new IllegalStateException("JEI refused to create a recipe layout");
-        }
-        IRecipeLayoutDrawable layout = (IRecipeLayoutDrawable) layoutOptional.get();
+        JeiLayoutCapture layout = new JeiLayoutCapture(McModsJeiPlugin.ingredients(),
+            failure -> context.report().error(ID, recipeKey(entry) + ":slot", failure));
+        layout.capture(entry.category.value, entry.recipe);
 
-        int contentWidth = entry.category.getWidth();
-        int contentHeight = entry.category.getHeight();
-        int canvasWidth = contentWidth + PADDING * 2;
-        int canvasHeight = contentHeight + PADDING * 2;
-        layout.setPosition(PADDING, PADDING);
-        JsonArray serializedSlots = serializeSlots(context, layout);
-        List<ProbabilityText.Draw> drawnProbabilities;
-        try {
-            drawnProbabilities = OffscreenRenderer.captureProbabilityText(
-                canvasWidth,
-                canvasHeight,
-                graphics -> layout.drawRecipe(graphics, -1000, -1000)
-            );
-        } catch (Throwable throwable) {
-            drawnProbabilities = List.of();
-            context.report().error(ID, recipeKey(entry) + ":jei_probability_capture", throwable);
+        int canvasWidth = entry.category.width;
+        int canvasHeight = entry.category.height;
+        JsonArray serializedSlots = serializeSlots(context, layout, McModsJeiPlugin.ingredients());
+        JeiSlotSemantics.enrich(serializedSlots, ImmutableList.of());
+        // Identical geometry may carry different energy labels, arrows or tank frames.
+        BufferedImage image = renderer.render(canvasWidth, canvasHeight,
+            () -> layout.draw(context.minecraft(), entry.recipe, entry.category.background));
+        JeiLayoutTemplateJson.Split split = JeiLayoutTemplateJson.split(serializedSlots, image);
+        String key = entry.type + "|" + split.templateId();
+        if (!renderedTemplates.contains(key)) {
+            OffscreenRenderer.write(image, templateBackgroundPath(context, entry.type, split.templateId()));
+            renderedTemplates.add(key);
+            context.report().addCount(ID, "template_backgrounds", 1);
         }
-        JeiSlotSemantics.enrich(serializedSlots, drawnProbabilities);
-        JeiLayoutTemplateJson.Split split = JeiLayoutTemplateJson.split(serializedSlots);
-        renderTemplateBackground(context, entry, layout, split.templateId(), canvasWidth, canvasHeight);
 
-        String categoryId = entry.type.getUid().toString();
+        String categoryId = entry.type.toString();
         LinkedHashMap<String, JsonObject> templates = templatesByCategory.computeIfAbsent(
             categoryId,
             ignored -> new LinkedHashMap<>()
@@ -295,7 +344,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             template.addProperty("template_id", split.templateId());
             template.addProperty(
                 "background",
-                relative(context, templateBackgroundPath(context, entry.type.getUid(), split.templateId()))
+                relative(context, templateBackgroundPath(context, entry.type, split.templateId()))
             );
             template.addProperty("background_contains_ingredients", false);
             template.addProperty("slot_count", split.templateSlots().size());
@@ -318,11 +367,18 @@ public final class JeiRecipeGuiStage implements ExportStage {
         recipeBindings.addProperty("schema_version", "mcmods-jei-recipe-bindings/v2");
         recipeBindings.addProperty("recipe_type_id", categoryId);
         addRecipeIdentity(recipeBindings, entry);
-        RecipeLayoutNormalizer.write(recipeBindings, entry.recipe);
+        writeLayout(context, recipeBindings, entry);
+        if (layout.shapeless()) RecipeLayoutNormalizer.applyJeiShapeless(recipeBindings);
         recipeBindings.addProperty("recipe_key", recipeKey(entry));
         recipeBindings.addProperty("template_id", split.templateId());
-        recipeBindings.addProperty("render_locale", context.minecraft().getLanguageManager().getSelected());
+        recipeBindings.addProperty("render_locale", renderLocale.apply(context));
         JsonObject parameters = RecipeParameterExtractor.extract(entry.recipe);
+        IRecipe inner = unwrap(entry.recipe);
+        if (inner != null) {
+            RecipeParameterExtractor.extract(inner).entrySet().forEach(parameter -> {
+                if (!parameters.has(parameter.getKey())) parameters.add(parameter.getKey(), parameter.getValue());
+            });
+        }
         recipeBindings.addProperty("parameter_count", parameters.size());
         recipeBindings.add("parameters", parameters);
         recipeBindings.addProperty("binding_count", split.bindings().size());
@@ -331,170 +387,133 @@ public final class JeiRecipeGuiStage implements ExportStage {
 
         JsonObject indexEntry = recipeIndexByKey.get(recipeIndexKey(entry));
         if (indexEntry != null) {
+            if (layout.shapeless()) RecipeLayoutNormalizer.applyJeiShapeless(indexEntry);
             indexEntry.addProperty("template_id", split.templateId());
             indexEntry.addProperty(
                 "background",
-                relative(context, templateBackgroundPath(context, entry.type.getUid(), split.templateId()))
+                relative(context, templateBackgroundPath(context, entry.type, split.templateId()))
             );
             indexEntry.addProperty("layout_available", true);
             indexEntry.addProperty("background_available", true);
         }
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private void renderTemplateBackground(
-        ExportContext context,
-        Entry entry,
-        IRecipeLayoutDrawable layout,
-        String templateId,
-        int canvasWidth,
-        int canvasHeight
-    ) throws Exception {
-        String templateKey = entry.type.getUid() + "|" + templateId;
-        if (renderedTemplates.contains(templateKey)) {
-            return;
-        }
-        for (IRecipeSlotView slot : layout.getRecipeSlotsView().getSlotViews()) {
-            if (slot instanceof IRecipeSlotDrawable drawable) {
-                // An empty display override keeps the slot/background but makes the
-                // ingredient renderer return Optional.empty().
-                drawable.createDisplayOverrides();
-            }
-        }
-        OffscreenRenderer.renderGuiSuppressingProbabilityText(
-            canvasWidth * IMAGE_SCALE,
-            canvasHeight * IMAGE_SCALE,
-            canvasWidth,
-            canvasHeight,
-            templateBackgroundPath(context, entry.type.getUid(), templateId),
-            graphics -> layout.drawRecipe(graphics, -1000, -1000)
-        );
-        renderedTemplates.add(templateKey);
-        context.report().addCount(ID, "template_backgrounds", 1);
-    }
-
-    @SuppressWarnings("removal")
-    private JsonArray serializeSlots(ExportContext context, IRecipeLayoutDrawable<?> layout) {
+    static JsonArray serializeSlots(ExportContext context, JeiLayoutCapture layout, IIngredientRegistry manager) {
         JsonArray slots = new JsonArray();
-        int slotIndex = 0;
-        for (IRecipeSlotView slot : layout.getRecipeSlotsView().getSlotViews()) {
+        for (JeiLayoutCapture.Slot<?> captured : layout.slots()) {
             JsonObject json = new JsonObject();
-            json.addProperty("index", slotIndex++);
-            String jeiRole = slot.getRole().name().toLowerCase(Locale.ROOT);
+            json.addProperty("index", slots.size());
+            String jeiRole = captured.isInput() ? "input" : "output";
             json.addProperty("role", jeiRole);
             json.addProperty("jei_role", jeiRole);
-            slot.getSlotName().ifPresent(name -> json.addProperty("name", name));
+            if (captured.capacityMb != null) {
+                json.addProperty("capacity_mb", captured.capacityMb);
+                json.addProperty("show_capacity", captured.showCapacity);
+            }
+            writeSlotGeometry(json, captured.rect(), captured.visualRect());
 
-            JsonArray alternatives = new JsonArray();
-            slot.getAllIngredients().forEach(ingredient -> alternatives.add(serializeIngredient(ingredient)));
+            JsonArray alternatives = serializeAlternatives(context, manager, captured);
             json.addProperty("clickable", alternatives.size() > 0);
             json.add("alternatives", alternatives);
-
-            List<ItemStack> itemStacks = slot.getItemStacks().toList();
-            if (!itemStacks.isEmpty()) {
-                runtime.getIngredientManager().getIngredientHelper(VanillaTypes.ITEM_STACK)
-                    .getTagKeyEquivalent(itemStacks)
-                    .ifPresent(tag -> json.addProperty("item_tag_equivalent", tag.location().toString()));
-            }
-            if (slot instanceof IRecipeSlotDrawable drawable) {
-                JsonArray tooltip = new JsonArray();
+            if (captured.type() == VanillaTypes.ITEM && captured.getAllIngredients().size() > 1) {
                 try {
-                    for (Component component : drawable.getTooltip()) {
-                        JsonObject line = new JsonObject();
-                        line.addProperty("text", component.getString());
-                        line.add("texts", context.componentNames(component));
-                        if (component.getContents() instanceof TranslatableContents translatable) {
-                            line.addProperty("translation_key", translatable.getKey());
-                        }
-                        tooltip.add(line);
-                    }
-                } catch (Throwable throwable) {
-                    context.report().error(ID, "slot_" + (slotIndex - 1) + ":tooltip", throwable);
+                    addEquivalentTag(json, captured.getAllIngredients());
+                } catch (Throwable failure) {
+                    context.report().error(ID, "slot_" + slots.size() + ":tag", failure);
                 }
-                json.add("_jei_tooltip", tooltip);
-                writeSlotGeometry(json, drawable);
-            } else {
-                json.addProperty("coordinates_available", false);
             }
+            JsonArray tooltip = new JsonArray();
+            try {
+                for (String text : captured.tooltip()) {
+                    JsonObject line = new JsonObject();
+                    line.addProperty("text", text);
+                    tooltip.add(line);
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, "slot_" + slots.size() + ":tooltip", failure);
+            }
+            json.add("_jei_tooltip", tooltip);
             slots.add(json);
         }
         return slots;
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private JsonObject serializeIngredient(ITypedIngredient<?> typedIngredient) {
-        return serializeTypedIngredient((ITypedIngredient) typedIngredient);
+    private static <T> JsonArray serializeAlternatives(ExportContext context, IIngredientRegistry manager,
+                                                       JeiLayoutCapture.Slot<T> slot) {
+        JsonArray alternatives = new JsonArray();
+        for (T ingredient : slot.getAllIngredients()) {
+            try {
+                alternatives.add(serializeTypedIngredient(context, manager, slot.type(), ingredient));
+            } catch (Throwable failure) {
+                context.report().error(ID, "slot_" + slot.index + ":alternative", failure);
+            }
+        }
+        return alternatives;
     }
 
-    private JsonArray serializeRecipeCatalysts(ExportContext context, RecipeType<?> type) {
+    private static void addEquivalentTag(JsonObject json, List<?> alternatives) {
+        String tag = TagStage.equivalent(alternatives);
+        if (tag != null) json.addProperty("item_tag_equivalent", tag);
+    }
+
+    private JsonArray serializeRecipeCatalysts(ExportContext context, Category category) {
         List<JsonObject> catalysts = new ArrayList<>();
+        IIngredientRegistry manager = McModsJeiPlugin.ingredients();
         try {
-            runtime.getRecipeManager()
-                .createRecipeCatalystLookup(type)
-                .includeHidden()
-                .get()
-                .forEach(ingredient -> {
-                    try {
-                        catalysts.add(serializeIngredient(ingredient));
-                    } catch (Throwable throwable) {
-                        context.report().error(
-                            ID,
-                            type.getUid() + ":catalyst",
-                            throwable
-                        );
-                    }
-                });
-        } catch (Throwable throwable) {
-            context.report().error(ID, type.getUid() + ":catalysts", throwable);
+            for (Object ingredient : runtime.getRecipeRegistry().getRecipeCatalysts(category.value)) {
+                try {
+                    catalysts.add(serializeTypedIngredient(context, manager, manager.getIngredientType(ingredient), ingredient));
+                } catch (Throwable failure) {
+                    context.report().error(ID, category.type + ":catalyst", failure);
+                }
+            }
+        } catch (Throwable failure) {
+            context.report().error(ID, category.type + ":catalysts", failure);
         }
         return JeiIngredientJson.stableUnique(catalysts);
     }
 
-    private <T> JsonObject serializeTypedIngredient(ITypedIngredient<T> typedIngredient) {
+    private static <T> JsonObject serializeTypedIngredient(ExportContext context, IIngredientRegistry manager, IIngredientType<T> type, T ingredient) {
         JsonObject json = new JsonObject();
-        T ingredient = typedIngredient.getIngredient();
-        IIngredientHelper<T> helper = runtime.getIngredientManager().getIngredientHelper(typedIngredient.getType());
-        json.addProperty("type", typedIngredient.getType().getUid());
+        IIngredientHelper<T> helper = manager.getIngredientHelper(type);
+        json.addProperty("type", JeiIngredientCompat.uid(type));
         try {
-            json.addProperty("resource_location", helper.getResourceLocation(ingredient).toString());
+            json.addProperty("resource_location", JeiIngredientCompat.resourceId(helper, ingredient).toString());
         } catch (Throwable failure) {
             ExportReport.rethrowFatal(failure);
             json.addProperty("resource_location_unavailable", true);
         }
         try {
-            json.addProperty("unique_id", helper.getUniqueId(ingredient, UidContext.Recipe));
+            json.addProperty("unique_id", helper.getUniqueId(ingredient));
         } catch (Throwable failure) {
             ExportReport.rethrowFatal(failure);
             json.addProperty("unique_id_unavailable", true);
         }
-        long amount = helper.getAmount(ingredient);
-        if (amount >= 0) {
-            json.addProperty("amount", amount);
-        }
+        JeiIngredientCompat.writeStackData(json, ingredient);
 
-        typedIngredient.getItemStack().ifPresent(stack -> {
-            JsonObject stackJson = ExportContext.stackJson(stack);
+        if (ingredient instanceof ItemStack) {
+            ItemStack stack = (ItemStack) ingredient;
+            JsonObject stackJson = context.stackJson(stack);
+            json.addProperty("metadata", stack.getItemDamage());
+            json.addProperty("registry_id", stack.getItem().getRegistryName().toString());
             stackJson.entrySet().forEach(entry -> json.add(entry.getKey(), entry.getValue()));
-        });
+        }
         return json;
     }
 
-    private static void addLocalizedComponent(ExportContext context, JsonObject target, String field, Component component) {
-        target.addProperty(field + "_component", Component.Serializer.toJson(component));
-        target.add(field + "_names", context.componentNames(component));
-        if (component.getContents() instanceof TranslatableContents translatable) {
-            target.addProperty(field + "_translation_key", translatable.getKey());
-        }
+    private static JsonObject titleNames(String title, String language) {
+        JsonObject names = new JsonObject();
+        names.addProperty(language, title);
+        return names;
     }
 
-    @SuppressWarnings("removal")
-    static void writeSlotGeometry(JsonObject slot, IRecipeSlotDrawable drawable) {
-        // JEI draws the ingredient at the slot origin. Its declared size includes
-        // custom renderer dimensions. Offset decorations are already in the PNG.
-        Rect2i source = drawable.getRect();
-        JsonObject bounds = rect(PADDING + source.getX(), PADDING + source.getY(), source.getWidth(), source.getHeight());
-        slot.add("rect", bounds);
-        slot.add("visual_rect", bounds.deepCopy());
+    static void writeSlotGeometry(JsonObject slot, Rectangle source) {
+        writeSlotGeometry(slot, source, source);
+    }
+
+    private static void writeSlotGeometry(JsonObject slot, Rectangle bounds, Rectangle visual) {
+        slot.add("rect", rect(bounds.x, bounds.y, bounds.width, bounds.height));
+        slot.add("visual_rect", rect(visual.x, visual.y, visual.width, visual.height));
     }
 
     private static JsonObject rect(int x, int y, int width, int height) {
@@ -519,7 +538,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
         ResourceLocation categoryId,
         String templateId
     ) {
-        Path namespaceRoot = context.root().resolve("recipes/jei/backgrounds").resolve(categoryId.getNamespace());
+        Path namespaceRoot = ExportPaths.namespaceRoot(context.root().resolve("recipes/jei/backgrounds"), categoryId);
         Path categoryRoot = ExportPaths.safeResolve(namespaceRoot, categoryId.getPath());
         return ExportPaths.safeResolve(categoryRoot, templateId + ".png");
     }
@@ -533,17 +552,17 @@ public final class JeiRecipeGuiStage implements ExportStage {
     }
 
     private static String recipeIndexKey(Entry entry) {
-        return entry.type.getUid() + "|" + recipeKey(entry);
+        return entry.type + "|" + recipeKey(entry);
     }
 
-    private void writeOutputs(ExportContext context) {
+    void writeOutputs(ExportContext context) {
         if (outputsWritten) {
             return;
         }
         outputsWritten = true;
         Map<String, Entry> categories = new HashMap<>();
         for (Entry entry : entries) {
-            categories.putIfAbsent(entry.type.getUid().toString(), entry);
+            categories.putIfAbsent(entry.type.toString(), entry);
         }
         List<String> categoryIds = new ArrayList<>(categories.keySet());
         categoryIds.sort(String::compareTo);
@@ -564,10 +583,10 @@ public final class JeiRecipeGuiStage implements ExportStage {
             JsonArray recipes = recipesByCategory.getOrDefault(categoryId, new JsonArray());
             boolean templatesOnly = context.config().exportsRecipeTypeTemplatesOnly(categoryId);
 
-            int contentWidth = representative.category.getWidth();
-            int contentHeight = representative.category.getHeight();
-            int canvasWidth = contentWidth + PADDING * 2;
-            int canvasHeight = contentHeight + PADDING * 2;
+            int contentWidth = representative.category.width;
+            int contentHeight = representative.category.height;
+            int canvasWidth = contentWidth;
+            int canvasHeight = contentHeight;
 
             JsonObject templateRoot = new JsonObject();
             templateRoot.addProperty("schema_version", "mcmods-jei-template-collection/v2");
@@ -578,7 +597,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             templateRoot.addProperty("image_scale", IMAGE_SCALE);
             templateRoot.add("canvas", rect(0, 0, canvasWidth, canvasHeight));
             templateRoot.add("image_pixels", rect(0, 0, canvasWidth * IMAGE_SCALE, canvasHeight * IMAGE_SCALE));
-            templateRoot.add("content", rect(PADDING, PADDING, contentWidth, contentHeight));
+            templateRoot.add("content", rect(0, 0, contentWidth, contentHeight));
             templateRoot.addProperty("template_count", templateArray.size());
             templateRoot.add("templates", templateArray);
 
@@ -589,7 +608,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             recipeRoot.addProperty("recipes_omitted", templatesOnly);
             recipeRoot.addProperty(
                 "template_collection",
-                relative(context, templateCollectionPath(context, representative.type.getUid()))
+                relative(context, templateCollectionPath(context, representative.type))
             );
             recipeRoot.addProperty("count", recipes.size());
             recipeRoot.add("recipes", recipes);
@@ -603,7 +622,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
 
             try {
                 context.writeJson(
-                    relative(context, templateCollectionPath(context, representative.type.getUid())),
+                    relative(context, templateCollectionPath(context, representative.type)),
                     templateRoot
                 );
                 context.report().addCount(ID, "template_collection_files", 1);
@@ -612,7 +631,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             }
             try {
                 context.writeJson(
-                    relative(context, recipeCollectionPath(context, representative.type.getUid())),
+                    relative(context, recipeCollectionPath(context, representative.type)),
                     recipeRoot
                 );
                 context.report().addCount(ID, "recipe_collection_files", 1);
@@ -642,44 +661,93 @@ public final class JeiRecipeGuiStage implements ExportStage {
         return array;
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static ResourceLocation registeredRecipeId(
-        ExportContext context,
-        RecipeType type,
-        IRecipeCategory category,
-        Object recipe
-    ) {
+    static RecipeId recipeId(ExportContext context, Category category, Object recipe, int index) {
         try {
-            ResourceLocation id = category.getRegistryName(recipe);
-            if (id != null) {
-                return id;
+            IRecipe inner = unwrap(recipe);
+            if (inner != null && inner.getRegistryName() != null) {
+                return new RecipeId(inner.getRegistryName(), "minecraft_recipe", true);
             }
-        } catch (Throwable throwable) {
-            context.report().error(ID, type.getUid() + ":recipe_id", throwable);
+            if (recipe instanceof ICraftingRecipeWrapper) {
+                ResourceLocation id = ((ICraftingRecipeWrapper) recipe).getRegistryName();
+                if (id != null) return new RecipeId(id, "jei_category", true);
+            }
+        } catch (Throwable failure) {
+            context.report().error(ID, category.type + ":minecraft_recipe_id", failure);
         }
-        if (recipe instanceof Recipe<?> vanillaRecipe) {
-            return vanillaRecipe.getId();
-        }
-        return null;
+        return new RecipeId(generatedRecipeId(category.type, index), "generated_index", false);
     }
 
-    private static String recipeIdSource(Object recipe, ResourceLocation registeredId) {
-        if (recipe instanceof Recipe<?> vanillaRecipe && vanillaRecipe.getId().equals(registeredId)) {
-            return "minecraft_recipe";
+    static final class RecipeId {
+        private final ResourceLocation value;
+        private final String source;
+        private final boolean canonical;
+
+        RecipeId(ResourceLocation value, String source, boolean canonical) {
+            this.value = value;
+            this.source = source;
+            this.canonical = canonical;
         }
-        return "jei_category";
+
+        public ResourceLocation value() { return value; }
+        public String source() { return source; }
+        public boolean canonical() { return canonical; }
+    }
+
+    static IRecipe unwrap(Object wrapper) {
+        if (wrapper instanceof IRecipe) return (IRecipe) wrapper;
+        for (String getter : new String[]{"getRecipe", "getWrappedRecipe"}) {
+            try {
+                java.lang.reflect.Method accessor = wrapper.getClass().getMethod(getter);
+                if (!IRecipe.class.isAssignableFrom(accessor.getReturnType()) || Modifier.isStatic(accessor.getModifiers())) continue;
+                accessor.setAccessible(true);
+                IRecipe inner = (IRecipe) accessor.invoke(wrapper);
+                if (inner != null) return inner;
+            } catch (ReflectiveOperationException | SecurityException failure) { ExportReport.rethrowFatal(failure); }
+        }
+        IRecipe match = null;
+        for (Class<?> c = wrapper.getClass(); c != null; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || !IRecipe.class.isAssignableFrom(f.getType())) continue;
+                try {
+                    f.setAccessible(true);
+                    IRecipe candidate = (IRecipe) f.get(wrapper);
+                    if (candidate != null) {
+                        if (match != null && match != candidate) return null;
+                        match = candidate;
+                    }
+                } catch (ReflectiveOperationException | SecurityException ignored) {
+                    // The public ICraftingRecipeWrapper contract remains available.
+                }
+            }
+        }
+        return match;
     }
 
     private static String underlyingRecipeTypeId(Object recipe) {
-        if (!(recipe instanceof Recipe<?> minecraftRecipe)) {
-            return null;
-        }
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(minecraftRecipe.getType());
-        return type == null ? null : type.toString();
+        return unwrap(recipe) != null || recipe instanceof ICraftingRecipeWrapper ? "minecraft:crafting" : null;
     }
 
-    static ResourceLocation generatedRecipeId(RecipeType<?> type, int index) {
-        ResourceLocation categoryId = type.getUid();
+    static ResourceLocation categoryId(String uid, String modName) {
+        String normalized = uid.trim().toLowerCase(Locale.ROOT);
+        int split = normalized.indexOf(':');
+        if (split < 0) split = normalized.indexOf('.');
+        String namespace = split > 0 ? normalized.substring(0, split) : "";
+        String path = split > 0 ? normalized.substring(split + 1) : normalized;
+        if (namespace.isEmpty()) {
+            for (net.minecraftforge.fml.common.ModContainer mod :
+                    net.minecraftforge.fml.common.Loader.instance().getIndexedModList().values()) {
+                if (mod.getName().equalsIgnoreCase(modName) || mod.getModId().equalsIgnoreCase(modName)) {
+                    namespace = mod.getModId();
+                    break;
+                }
+            }
+        }
+        if (!namespace.matches("[a-z0-9_-][a-z0-9_.-]*")) namespace = "jei";
+        path = ClassicStacks.path(path);
+        return new ResourceLocation(namespace, path);
+    }
+
+    static ResourceLocation generatedRecipeId(ResourceLocation categoryId, int index) {
         return new ResourceLocation(
             categoryId.getNamespace(),
             categoryId.getPath() + "/__generated/recipe_" + recipeOrdinal(index)
@@ -700,7 +768,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
         }
         RecipeSourceMetadata.add(
             target,
-            entry.canonicalRecipeId ? entry.recipeId : entry.type.getUid(),
+            entry.canonicalRecipeId ? entry.recipeId : entry.type,
             entry.canonicalRecipeId ? "recipe_id_namespace" : "recipe_type_namespace"
         );
     }
@@ -760,16 +828,51 @@ public final class JeiRecipeGuiStage implements ExportStage {
     }
 
     @SuppressWarnings("rawtypes")
-    private record Entry(
-        int ordinal,
-        RecipeType type,
-        IRecipeCategory category,
-        Object recipe,
-        int index,
-        ResourceLocation recipeId,
-        String recipeIdSource,
-        boolean canonicalRecipeId,
-        String underlyingRecipeTypeId
-    ) {
+    static final class Category {
+        private final ResourceLocation type;
+        private final IRecipeCategory value;
+        private final IDrawable background;
+        private final int width;
+        private final int height;
+
+        Category(ResourceLocation type, IRecipeCategory value, IDrawable background, int width, int height) {
+            this.type = type;
+            this.value = value;
+            this.background = background;
+            this.width = width;
+            this.height = height;
+        }
+
+        public ResourceLocation type() { return type; }
+        public IRecipeCategory value() { return value; }
+        public IDrawable background() { return background; }
+        public int width() { return width; }
+        public int height() { return height; }
+    }
+
+    private static final class Entry {
+        private final int ordinal;
+        private final ResourceLocation type;
+        private final Category category;
+        private final IRecipeWrapper recipe;
+        private final int index;
+        private final ResourceLocation recipeId;
+        private final String recipeIdSource;
+        private final boolean canonicalRecipeId;
+        private final String underlyingRecipeTypeId;
+
+        private Entry(int ordinal, ResourceLocation type, Category category, IRecipeWrapper recipe, int index,
+                      ResourceLocation recipeId, String recipeIdSource, boolean canonicalRecipeId,
+                      String underlyingRecipeTypeId) {
+            this.ordinal = ordinal;
+            this.type = type;
+            this.category = category;
+            this.recipe = recipe;
+            this.index = index;
+            this.recipeId = recipeId;
+            this.recipeIdSource = recipeIdSource;
+            this.canonicalRecipeId = canonicalRecipeId;
+            this.underlyingRecipeTypeId = underlyingRecipeTypeId;
+        }
     }
 }

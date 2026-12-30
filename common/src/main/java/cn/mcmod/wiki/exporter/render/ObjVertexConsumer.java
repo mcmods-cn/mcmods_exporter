@@ -3,7 +3,6 @@ package cn.mcmod.wiki.exporter.render;
 import cn.mcmod.wiki.exporter.util.ExportFiles;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
@@ -11,8 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
-public final class ObjVertexConsumer implements VertexConsumer {
+public final class ObjVertexConsumer {
     private final List<Vertex> vertices = new ArrayList<>();
     private double x;
     private double y;
@@ -23,55 +23,40 @@ public final class ObjVertexConsumer implements VertexConsumer {
     private float ny;
     private float nz;
 
-    @Override
-    public VertexConsumer vertex(double x, double y, double z) {
+    public ObjVertexConsumer vertex(double x, double y, double z) {
         this.x = x;
         this.y = y;
         this.z = z;
         return this;
     }
 
-    @Override
-    public VertexConsumer color(int red, int green, int blue, int alpha) {
+    public ObjVertexConsumer color(int red, int green, int blue, int alpha) {
         return this;
     }
 
-    @Override
-    public VertexConsumer uv(float u, float v) {
+    public ObjVertexConsumer uv(float u, float v) {
         this.u = u;
         this.v = 1.0F - v;
         return this;
     }
 
-    @Override
-    public VertexConsumer overlayCoords(int u, int v) {
+    public ObjVertexConsumer overlayCoords(int u, int v) {
         return this;
     }
 
-    @Override
-    public VertexConsumer uv2(int u, int v) {
+    public ObjVertexConsumer uv2(int u, int v) {
         return this;
     }
 
-    @Override
-    public VertexConsumer normal(float x, float y, float z) {
+    public ObjVertexConsumer normal(float x, float y, float z) {
         this.nx = x;
         this.ny = y;
         this.nz = z;
         return this;
     }
 
-    @Override
     public void endVertex() {
         vertices.add(new Vertex(x, y, z, u, v, nx, ny, nz));
-    }
-
-    @Override
-    public void defaultColor(int red, int green, int blue, int alpha) {
-    }
-
-    @Override
-    public void unsetDefaultColor() {
     }
 
     public int vertexCount() {
@@ -185,6 +170,42 @@ public final class ObjVertexConsumer implements VertexConsumer {
         return array;
     }
 
-    private record Vertex(double x, double y, double z, float u, float v, float nx, float ny, float nz) {
+    private static final class Vertex {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float u;
+        private final float v;
+        private final float nx;
+        private final float ny;
+        private final float nz;
+
+        private Vertex(double x, double y, double z, float u, float v, float nx, float ny, float nz) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.u = u;
+            this.v = v;
+            this.nx = nx;
+            this.ny = ny;
+            this.nz = nz;
+        }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof Vertex)) return false;
+            Vertex other = (Vertex) value;
+            return Objects.equals(x, other.x)
+                && Objects.equals(y, other.y)
+                && Objects.equals(z, other.z)
+                && Objects.equals(u, other.u)
+                && Objects.equals(v, other.v)
+                && Objects.equals(nx, other.nx)
+                && Objects.equals(ny, other.ny)
+                && Objects.equals(nz, other.nz);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(x, y, z, u, v, nx, ny, nz);
+        }
     }
 }

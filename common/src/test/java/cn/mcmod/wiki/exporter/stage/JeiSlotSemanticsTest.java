@@ -1,15 +1,13 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.util.ProbabilityText;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JeiSlotSemanticsTest {
     @Test
@@ -18,7 +16,7 @@ class JeiSlotSemanticsTest {
         slots.add(output(0, 10, 10, null));
         slots.add(output(1, 30, 10, "Chance: 25%"));
 
-        JeiSlotSemantics.enrich(slots, List.of());
+        JeiSlotSemantics.enrich(slots, ImmutableList.of());
 
         JsonObject primary = slots.get(0).getAsJsonObject();
         JsonObject byproduct = slots.get(1).getAsJsonObject();
@@ -35,7 +33,7 @@ class JeiSlotSemanticsTest {
         slots.add(output(0, 10, 10, null));
         slots.add(output(1, 30, 10, "By-product"));
 
-        JeiSlotSemantics.enrich(slots, List.of());
+        JeiSlotSemantics.enrich(slots, ImmutableList.of());
 
         JsonObject byproduct = slots.get(1).getAsJsonObject();
         assertEquals("byproduct", byproduct.get("role").getAsString());
@@ -49,7 +47,7 @@ class JeiSlotSemanticsTest {
         slots.add(output(0, 10, 10, null));
         slots.add(output(1, 30, 10, null));
 
-        JeiSlotSemantics.enrich(slots, List.of());
+        JeiSlotSemantics.enrich(slots, ImmutableList.of());
 
         assertEquals("output", slots.get(0).getAsJsonObject().get("role").getAsString());
         assertEquals("output", slots.get(1).getAsJsonObject().get("role").getAsString());
@@ -60,9 +58,9 @@ class JeiSlotSemanticsTest {
         JsonArray slots = new JsonArray();
         slots.add(output(0, 80, 20, null));
         slots.add(output(1, 105, 20, null));
-        ProbabilityText.Match match = ProbabilityText.parse("10%").orElseThrow();
+        ProbabilityText.Match match = ProbabilityText.parse("10%").orElseThrow(IllegalStateException::new);
 
-        JeiSlotSemantics.enrich(slots, List.of(new ProbabilityText.Draw(match, 112, 38)));
+        JeiSlotSemantics.enrich(slots, ImmutableList.of(new ProbabilityText.Draw(match, 112, 38)));
 
         assertEquals("byproduct", slots.get(1).getAsJsonObject().get("role").getAsString());
         assertEquals(0.1D, slots.get(1).getAsJsonObject().get("chance").getAsDouble());
@@ -74,7 +72,7 @@ class JeiSlotSemanticsTest {
         JsonArray slots = new JsonArray();
         slots.add(output(0, 10, 10, "+10% Attack Speed"));
 
-        JeiSlotSemantics.enrich(slots, List.of());
+        JeiSlotSemantics.enrich(slots, ImmutableList.of());
 
         assertFalse(slots.get(0).getAsJsonObject().get("chance_available").getAsBoolean());
     }

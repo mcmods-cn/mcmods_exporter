@@ -1,0 +1,8 @@
+[{
+  "modid": "mcmods_exporter",
+  "name": "mcmods_exporter",
+  "description": "Client-side Minecraft data, JEI layout and model exporter",
+  "version": "${version}",
+  "mcversion": "1.12.2",
+  "dependencies": ["jei"]
+}]

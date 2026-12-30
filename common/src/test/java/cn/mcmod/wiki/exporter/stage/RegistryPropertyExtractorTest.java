@@ -1,9 +1,11 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonObject;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
-import net.minecraft.world.entity.ai.attributes.RangedAttribute;
+import net.minecraft.entity.ai.attributes.ModifiableAttributeInstance;
+import net.minecraft.entity.ai.attributes.AttributeMap;
+import net.minecraft.entity.ai.attributes.AttributeModifier;
+import net.minecraft.entity.ai.attributes.RangedAttribute;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -14,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class RegistryPropertyExtractorTest {
     @Test
     void normalizesVanillaMiningTags() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "minecraft:needs_iron_tool",
             "minecraft:mineable/pickaxe"
         ), true);
@@ -27,7 +29,7 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void preservesUnknownModdedTierWithoutInventingNumericLevel() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "example:mineable/hammers",
             "example:needs_osmium_tool"
         ), true);
@@ -39,7 +41,7 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void selectsHighestKnownRequiredTier() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "minecraft:needs_stone_tool",
             "minecraft:needs_diamond_tool"
         ), true);
@@ -50,25 +52,25 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void appliesAttributeOperationsInMinecraftOrder() {
-        List<AttributeModifier> modifiers = List.of(
-            new AttributeModifier("addition", 2.0D, AttributeModifier.Operation.ADDITION),
-            new AttributeModifier("base", 0.5D, AttributeModifier.Operation.MULTIPLY_BASE),
-            new AttributeModifier("total", 0.25D, AttributeModifier.Operation.MULTIPLY_TOTAL)
+        List<AttributeModifier> modifiers = ImmutableList.of(
+            new AttributeModifier("addition", 2.0D, 0),
+            new AttributeModifier("base", 0.5D, 1),
+            new AttributeModifier("total", 0.25D, 2)
         );
 
-        var attribute = new RangedAttribute("fixture.combat", 5.0D, 0.0D, 200.0D);
-        var game = new AttributeInstance(attribute, ignored -> {});
-        modifiers.forEach(game::addTransientModifier);
+        RangedAttribute attribute = new RangedAttribute(null, "fixture.combat", 5.0D, 0.0D, 200.0D);
+        ModifiableAttributeInstance game = new ModifiableAttributeInstance(new AttributeMap(), attribute);
+        modifiers.forEach(game::applyModifier);
 
-        assertEquals(13.125D, game.getValue());
-        assertEquals(game.getValue(), RegistryPropertyExtractor.equippedValue(attribute, 5.0D, modifiers));
+        assertEquals(13.125D, game.getAttributeValue());
+        assertEquals(game.getAttributeValue(), RegistryPropertyExtractor.equippedValue(attribute, 5.0D, modifiers));
     }
 
     @Test
     void equippedDisplayUsesTheGameAttributeRangeAndSpecifiedPlayerBase() {
-        var attribute = new RangedAttribute("fixture.combat", 2.0D, 0.0D, 16.0D);
-        var addition = new AttributeModifier("addition", 14.0D, AttributeModifier.Operation.ADDITION);
-        assertEquals(16.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of(addition)));
-        assertEquals(4.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of()));
+        RangedAttribute attribute = new RangedAttribute(null, "fixture.combat", 2.0D, 0.0D, 16.0D);
+        AttributeModifier addition = new AttributeModifier("addition", 14.0D, 0);
+        assertEquals(16.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, ImmutableList.of(addition)));
+        assertEquals(4.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, ImmutableList.of()));
     }
 }

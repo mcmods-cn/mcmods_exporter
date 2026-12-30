@@ -1,19 +1,19 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
+import com.google.common.collect.ImmutableList;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.minecraft.SharedConstants;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.Bootstrap;
-import net.minecraft.server.packs.PackType;
-import net.minecraft.server.packs.PathPackResources;
-import net.minecraft.server.packs.resources.MultiPackResourceManager;
-import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.client.resources.*;
+import net.minecraft.client.resources.data.MetadataSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,8 +22,6 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
 import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,8 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ResourceStageTest {
     @Test
     void visitsOneAssetPerStepAndIndexesTheSortedDependencyClosure(@TempDir Path directory) throws IOException {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
         Path pack = directory.resolve("pack");
         write(pack, "minecraft/blockstates/stone.json", "{\"variants\": {\"\": {\"model\": \"example:mix\"}}}");
         write(pack, "minecraft/models/item/torch.json", "{\"parent\": \"example:mix\"}");
@@ -44,20 +40,22 @@ class ResourceStageTest {
         write(pack, "example/textures/shared.png.mcmeta", "{\"animation\": {}}");
         Path output = directory.resolve("out");
         Path indexPath = output.resolve("resources/index.json");
-        var lookups = new ArrayList<ResourceLocation>();
+        ArrayList<ResourceLocation> lookups = new ArrayList<>();
 
-        try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
-            List.of(new PathPackResources("pack", pack, false))) {
+        {
+            SimpleReloadableResourceManager manager = new SimpleReloadableResourceManager(new MetadataSerializer()) {
+            { reloadResourcePack(new FolderResourcePack(pack.toFile())); }
             @Override
-            public Optional<Resource> getResource(ResourceLocation id) {
+            public IResource getResource(ResourceLocation id) throws IOException {
                 lookups.add(id);
                 return super.getResource(id);
             }
-        }) {
-            var config = ExportConfig.fromSystemProperties(directory, false, "minecraft", ExportProfile.DATA);
-            var context = new ExportContext(null, config, output, new ExportReport());
-            var stage = new ResourceStage();
-            stage.prepare(context, manager);
+            };
+            ExportConfig config = ExportConfig.fromSystemProperties(directory, false, "minecraft", ExportProfile.DATA);
+            ExportContext context = new ExportContext(null, config, output, new ExportReport());
+            ResourceStage stage = new ResourceStage();
+            stage.prepare(manager, ImmutableList.of(new ResourceLocation("minecraft:stone"), new ResourceLocation("minecraft:torch")),
+                ImmutableList.of(new ResourceLocation("minecraft:torch")));
             assertTrue(lookups.isEmpty());
             StageResult result = StageResult.MORE_WORK;
             for (int step = 0; step < 20_000 && result == StageResult.MORE_WORK; step++) {
@@ -70,40 +68,40 @@ class ResourceStageTest {
             assertEquals(StageResult.DONE, result);
         }
 
-        var index = JsonParser.parseString(Files.readString(indexPath)).getAsJsonObject();
+        JsonObject index = new JsonParser().parse(TestFiles.readString(indexPath)).getAsJsonObject();
         assertEquals(5, index.get("asset_count").getAsInt());
         assertEquals(3, index.get("dependency_count").getAsInt());
-        var files = index.getAsJsonArray("files");
-        var ids = new ArrayList<String>();
-        var reasons = new ArrayList<String>();
+        JsonArray files = index.getAsJsonArray("files");
+        ArrayList<String> ids = new ArrayList<>();
+        ArrayList<String> reasons = new ArrayList<>();
         files.forEach(element -> {
-            var file = element.getAsJsonObject();
+            JsonObject file = element.getAsJsonObject();
             ids.add(file.get("id").getAsString());
             reasons.add(file.get("inclusion_reason").getAsString());
         });
-        assertEquals(List.of("example:models/mix.json", "example:textures/shared.png", "example:textures/shared.png.mcmeta",
+        assertEquals(ImmutableList.of("example:models/mix.json", "example:textures/shared.png", "example:textures/shared.png.mcmeta",
             "minecraft:blockstates/stone.json", "minecraft:models/item/torch.json"), ids);
-        assertEquals(List.of("referenced_model", "model_texture", "texture_metadata", "registered_block", "registered_item"), reasons);
+        assertEquals(ImmutableList.of("referenced_model", "model_texture", "texture_metadata", "registered_block", "registered_item"), reasons);
         assertEquals(1L, lookups.stream().filter(new ResourceLocation("example:models/mix.json")::equals).count());
-        assertEquals("texture bytes", Files.readString(output.resolve("assets/example/textures/shared.png")));
+        assertEquals("texture bytes", TestFiles.readString(output.resolve("assets/example/textures/shared.png")));
     }
 
     @Test
     void isolatesPackLookupFailuresAndPublishesOnlyFullyCopiedResources(@TempDir Path directory) throws IOException {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
         Path pack = directory.resolve("pack");
         write(pack, "minecraft/models/item/torch.json", "{}");
-        var destination = ExportArchives.reserve(directory, "resources");
+        ExportArchives.Destination destination = ExportArchives.reserve(directory, "resources");
         Path output = destination.staging();
-        var stone = new ResourceLocation("minecraft:blockstates/stone.json");
-        var torch = new ResourceLocation("minecraft:blockstates/torch.json");
-        var packResources = new PathPackResources("pack", pack, false);
-        try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(packResources)) {
+        ResourceLocation stone = new ResourceLocation("minecraft:blockstates/stone.json");
+        ResourceLocation torch = new ResourceLocation("minecraft:blockstates/torch.json");
+        FolderResourcePack packResources = new FolderResourcePack(pack.toFile());
+        {
+            SimpleReloadableResourceManager manager = new SimpleReloadableResourceManager(new MetadataSerializer()) {
+            { reloadResourcePack(packResources); }
             @Override
-            public Optional<Resource> getResource(ResourceLocation id) {
+            public IResource getResource(ResourceLocation id) throws IOException {
                 if (stone.equals(id)) {
-                    return Optional.of(new Resource(packResources, () -> new InputStream() {
+                    return new SimpleResource("pack", id, new InputStream() {
                         private int remaining = 100;
 
                         @Override
@@ -113,32 +111,33 @@ class ResourceStageTest {
                             }
                             throw new IOException("pack stream interrupted");
                         }
-                    }));
+                    }, null, new MetadataSerializer());
                 }
                 if (torch.equals(id)) {
                     throw new IllegalStateException("pack lookup unavailable");
                 }
                 return super.getResource(id);
             }
-        }) {
-            var config = ExportConfig.fromSystemProperties(directory, false, "minecraft", ExportProfile.DATA);
-            var context = new ExportContext(null, config, output, new ExportReport());
-            var stage = new ResourceStage();
-            stage.prepare(context, manager);
+            };
+            ExportConfig config = ExportConfig.fromSystemProperties(directory, false, "minecraft", ExportProfile.DATA);
+            ExportContext context = new ExportContext(null, config, output, new ExportReport());
+            ResourceStage stage = new ResourceStage();
+            stage.prepare(manager, ImmutableList.of(new ResourceLocation("minecraft:stone"), new ResourceLocation("minecraft:torch")),
+                ImmutableList.of(new ResourceLocation("minecraft:torch")));
             StageResult result = StageResult.MORE_WORK;
             for (int step = 0; step < 20_000 && result == StageResult.MORE_WORK; step++) {
                 result = stage.step(context);
             }
             assertEquals(StageResult.DONE, result);
         }
-        var index = JsonParser.parseString(Files.readString(output.resolve("resources/index.json"))).getAsJsonObject();
+        JsonObject index = new JsonParser().parse(TestFiles.readString(output.resolve("resources/index.json"))).getAsJsonObject();
         assertEquals(1, index.get("asset_count").getAsInt());
         assertEquals("minecraft:models/item/torch.json", index.getAsJsonArray("files")
             .get(0).getAsJsonObject().get("id").getAsString());
-        try (var draft = ExportArchives.prepare(output, destination.archive(), "{}", () -> false)) {
+        try (ExportArchives.PreparedArchive draft = ExportArchives.prepare(output, destination.archive(), "{}", () -> false)) {
             draft.publish();
         }
-        try (var zip = new ZipFile(destination.archive().toFile())) {
+        try (ZipFile zip = new ZipFile(destination.archive().toFile())) {
             assertNull(zip.getEntry("assets/minecraft/blockstates/stone.json"));
             assertEquals(3, zip.size(), "only the manifest, index and complete asset are publishable");
         }
@@ -147,6 +146,6 @@ class ResourceStageTest {
     private static void write(Path pack, String resourcePath, String content) throws IOException {
         Path file = pack.resolve("assets").resolve(resourcePath);
         Files.createDirectories(file.getParent());
-        Files.writeString(file, content);
+        TestFiles.writeString(file, content);
     }
 }

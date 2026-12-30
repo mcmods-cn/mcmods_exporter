@@ -2,10 +2,11 @@ package cn.mcmod.wiki.exporter.task;
 
 import cn.mcmod.wiki.exporter.McModsExporter;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.architectury.platform.Platform;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.common.ForgeVersion;
+import net.minecraft.util.ResourceLocation;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -26,7 +27,7 @@ public final class ExportReport {
     private final LocalExportDiagnostics local;
     private long errorCount;
     private final Map<String, StageInfo> stages = new LinkedHashMap<>();
-    private List<String> selectedModules = List.of();
+    private List<String> selectedModules = ImmutableList.of();
     private String status = "running";
     private Instant finishedAt;
 
@@ -41,7 +42,8 @@ public final class ExportReport {
     /** Preserves fatal JVM errors across reflection and resource cleanup. */
     public static void rethrowFatal(Throwable throwable) {
         rethrowUnwrappedFatal(throwable);
-        if (throwable instanceof InvocationTargetException invocation) {
+        if (throwable instanceof InvocationTargetException) {
+            InvocationTargetException invocation = (InvocationTargetException) throwable;
             rethrowSuppressedFatal(invocation.getCause());
         }
         rethrowSuppressedFatal(throwable);
@@ -57,13 +59,16 @@ public final class ExportReport {
     }
 
     private static void rethrowUnwrappedFatal(Throwable throwable) {
-        if (throwable instanceof InvocationTargetException invocation) {
+        if (throwable instanceof InvocationTargetException) {
+            InvocationTargetException invocation = (InvocationTargetException) throwable;
             throwable = invocation.getCause();
         }
-        if (throwable instanceof VirtualMachineError fatal) {
+        if (throwable instanceof VirtualMachineError) {
+            VirtualMachineError fatal = (VirtualMachineError) throwable;
             throw fatal;
         }
-        if (throwable instanceof ThreadDeath death) {
+        if (throwable instanceof ThreadDeath) {
+            ThreadDeath death = (ThreadDeath) throwable;
             throw death;
         }
     }
@@ -100,17 +105,24 @@ public final class ExportReport {
     }
 
     public void modulesSelected(List<String> modules) {
-        selectedModules = List.copyOf(modules);
+        selectedModules = ImmutableList.copyOf(modules);
     }
 
     public void error(String stageId, String subject, Throwable throwable) {
         // Free-form context can come from third-party helpers. Only fixed operation
         // names or a typed Minecraft resource ID belong in an uploadable manifest.
-        subject = Objects.requireNonNullElse(subject, "object");
-        String publicSubject = switch (subject) {
-            case "stage", "zip", "index", "categories_index", "manifest", "create", "staging_cleanup" -> subject;
-            default -> "object";
-        };
+        subject = subject == null ? "object" : subject;
+        String publicSubject;
+        switch (subject) {
+            case "stage":
+            case "zip":
+            case "index":
+            case "categories_index":
+            case "manifest":
+            case "create":
+            case "staging_cleanup": publicSubject = subject; break;
+            default: publicSubject = "object"; break;
+        }
         recordError(stageId, subject, publicSubject, throwable);
     }
 
@@ -168,14 +180,14 @@ public final class ExportReport {
     public JsonObject manifest(ExportConfig config, List<String> exportedLanguages, String archiveName) {
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", McModsExporter.SCHEMA_VERSION);
-        root.addProperty("exporter_version", Platform.getMod(McModsExporter.MOD_ID).getVersion());
+        root.addProperty("exporter_version", McModsExporter.VERSION);
         root.addProperty("started_at", startedAt.toString());
         if (finishedAt != null) {
             root.addProperty("finished_at", finishedAt.toString());
             root.addProperty("duration_ms", finishedAt.toEpochMilli() - startedAt.toEpochMilli());
         }
-        root.addProperty("minecraft_version", Platform.getMinecraftVersion());
-        root.addProperty("loader", Platform.isFabric() ? "fabric" : Platform.isForge() ? "forge" : "unknown");
+        root.addProperty("minecraft_version", ForgeVersion.mcVersion);
+        root.addProperty("loader", "forge");
         root.addProperty("package_format", archiveName == null ? "directory" : "zip");
         if (archiveName != null) {
             root.addProperty("archive_name", archiveName);
@@ -221,7 +233,29 @@ public final class ExportReport {
         }
     }
 
-    private record ErrorKey(String stage, String subject, Class<?> failure) { }
+    private static final class ErrorKey {
+        private final String stage;
+        private final String subject;
+        private final Class<?> failure;
+
+        private ErrorKey(String stage, String subject, Class<?> failure) {
+            this.stage = stage;
+            this.subject = subject;
+            this.failure = failure;
+        }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof ErrorKey)) return false;
+            ErrorKey other = (ErrorKey) value;
+            return Objects.equals(stage, other.stage)
+                && Objects.equals(subject, other.subject)
+                && Objects.equals(failure, other.failure);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(stage, subject, failure);
+        }
+    }
 
     private static final class StageInfo {
         private Instant startedAt;

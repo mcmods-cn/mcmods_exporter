@@ -1,9 +1,9 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import com.google.gson.JsonObject;
-import dev.architectury.platform.Mod;
-import dev.architectury.platform.Platform;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.fml.common.ModContainer;
+import net.minecraftforge.fml.common.Loader;
+import net.minecraft.util.ResourceLocation;
 
 /** Adds stable recipe source fields using the recipe namespace and loaded mod metadata. */
 final class RecipeSourceMetadata {
@@ -19,10 +19,9 @@ final class RecipeSourceMetadata {
 
     private static String version(String modId) {
         if ("minecraft".equals(modId)) {
-            return Platform.getMinecraftVersion();
+            return net.minecraftforge.common.ForgeVersion.mcVersion;
         }
-        return Platform.getOptionalMod(modId)
-            .map(Mod::getVersion)
-            .orElse("unknown");
+        ModContainer mod = Loader.instance().getIndexedModList().get(modId);
+        return mod == null ? "unknown" : mod.getVersion();
     }
 }

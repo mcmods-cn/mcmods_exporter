@@ -1,21 +1,22 @@
 package cn.mcmod.wiki.exporter.util;
 
-import net.minecraft.network.chat.Component;
+import com.google.common.collect.ImmutableMap;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextComponentTranslation;
 import org.junit.jupiter.api.Test;
-
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ComponentLocalizerTest {
     @Test
     void localizesNestedArgumentsAndSiblings() {
-        Component component = Component.translatable(
+        ITextComponent component = new TextComponentTranslation(
             "advancement.example.title",
-            Component.translatable("item.examplemod.crystal")
-        ).append(Component.literal("!"));
+            new TextComponentTranslation("item.examplemod.crystal")
+        ).appendSibling(new TextComponentString("!"));
 
-        String localized = ComponentLocalizer.localize(component, Map.of(
+        String localized = ComponentLocalizer.localize(component, ImmutableMap.of(
             "advancement.example.title", "收集 %s",
             "item.examplemod.crystal", "水晶"
         ));
@@ -25,9 +26,9 @@ class ComponentLocalizerTest {
 
     @Test
     void supportsIndexedPlaceholdersAndEscapedPercent() {
-        Component component = Component.translatable("format.example", "甲", "乙");
+        ITextComponent component = new TextComponentTranslation("format.example", "甲", "乙");
 
-        String localized = ComponentLocalizer.localize(component, Map.of(
+        String localized = ComponentLocalizer.localize(component, ImmutableMap.of(
             "format.example", "%2$s + %1$s = 100%%"
         ));
 

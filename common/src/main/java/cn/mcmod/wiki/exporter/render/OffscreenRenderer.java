@@ -1,236 +1,236 @@
 package cn.mcmod.wiki.exporter.render;
 
 import cn.mcmod.wiki.exporter.util.ExportFiles;
-import cn.mcmod.wiki.exporter.util.ProbabilityText;
-import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.pipeline.TextureTarget;
-import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.entity.RenderManager;
+import net.minecraft.client.shader.Framebuffer;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.ItemStack;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.EXTFramebufferObject;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
-import java.nio.file.Files;
+import java.nio.FloatBuffer;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.function.Consumer;
-import java.util.function.Function;
 
+/** Client-thread only. The GUI projection deliberately ignores the window's GUI scale. */
 public final class OffscreenRenderer {
-    private static final long PNG_SIGNATURE = 0x89504e470d0a1a0aL;
-    private static final int PNG_HEADER = 0x49484452; // IHDR
-    private static final int PNG_HEADER_BYTES = 13;
-    private static final int PNG_DATA = 0x49444154; // IDAT
-    private static final int PNG_END = 0x49454e44; // IEND
-    private static final int PNG_END_CRC = 0xae426082;
-    private static final int MAX_PNG_CHUNKS = 64;
+    private OffscreenRenderer() {}
 
-    private OffscreenRenderer() {
-    }
-
-    public static void renderItem(ItemStack stack, int size, Path output) throws Exception {
-        renderGui(size, size, 16, 16, output, graphics -> graphics.renderFakeItem(stack, 0, 0));
-    }
-
-    public static void renderEntity(LivingEntity entity, int size, Path output) throws Exception {
-        float largestDimension = Math.max(entity.getBbWidth(), entity.getBbHeight());
-        int scale = Math.max(1, Math.min(70, Math.round(68.0F / Math.max(0.1F, largestDimension))));
-        renderGui(size, size, 100, 100, output, graphics ->
-            InventoryScreen.renderEntityInInventoryFollowsMouse(graphics, 50, 91, scale, 65.0F, -20.0F, entity)
-        );
-    }
-
-    public static void renderGui(
-        int pixelWidth,
-        int pixelHeight,
-        int logicalWidth,
-        int logicalHeight,
-        Path output,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        renderGuiInternal(
-            pixelWidth,
-            pixelHeight,
-            logicalWidth,
-            logicalHeight,
-            output,
-            graphics -> graphics,
-            renderer
-        );
-    }
-
-    /**
-     * Runs a JEI layout once and records probability labels drawn by the category.
-     * The labels themselves are suppressed so this same path can also produce a
-     * recipe-independent template background.
-     */
-    public static List<ProbabilityText.Draw> captureProbabilityText(
-        int logicalWidth,
-        int logicalHeight,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        return renderGuiInternal(
-            Math.max(1, logicalWidth),
-            Math.max(1, logicalHeight),
-            logicalWidth,
-            logicalHeight,
-            null,
-            graphics -> new ProbabilityCapturingGuiGraphics(
-                Minecraft.getInstance(),
-                Minecraft.getInstance().renderBuffers().bufferSource()
-            ),
-            renderer
-        );
-    }
-
-    public static void renderGuiSuppressingProbabilityText(
-        int pixelWidth,
-        int pixelHeight,
-        int logicalWidth,
-        int logicalHeight,
-        Path output,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        renderGuiInternal(
-            pixelWidth,
-            pixelHeight,
-            logicalWidth,
-            logicalHeight,
-            output,
-            graphics -> new ProbabilityCapturingGuiGraphics(
-                Minecraft.getInstance(),
-                Minecraft.getInstance().renderBuffers().bufferSource()
-            ),
-            renderer
-        );
-    }
-
-    private static List<ProbabilityText.Draw> renderGuiInternal(
-        int pixelWidth,
-        int pixelHeight,
-        int logicalWidth,
-        int logicalHeight,
-        Path output,
-        Function<GuiGraphics, GuiGraphics> graphicsFactory,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        RenderSystem.assertOnRenderThread();
-        Minecraft minecraft = Minecraft.getInstance();
-        RenderTarget mainTarget = minecraft.getMainRenderTarget();
-        TextureTarget target = new TextureTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
-        PoseStack modelView = RenderSystem.getModelViewStack();
-        RenderSystem.backupProjectionMatrix();
-        modelView.pushPose();
-        try {
-            target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-            target.clear(Minecraft.ON_OSX);
-            target.bindWrite(true);
-            RenderSystem.setProjectionMatrix(
-                new Matrix4f().setOrtho(0.0F, logicalWidth, logicalHeight, 0.0F, 1000.0F, 21000.0F),
-                VertexSorting.ORTHOGRAPHIC_Z
-            );
-            modelView.setIdentity();
-            modelView.translate(0.0F, 0.0F, -11000.0F);
-            RenderSystem.applyModelViewMatrix();
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.enableDepthTest();
-
-            GuiGraphics graphics = graphicsFactory.apply(
-                new GuiGraphics(minecraft, minecraft.renderBuffers().bufferSource())
-            );
-            renderer.accept(graphics);
-            graphics.flush();
-
-            if (output != null) {
-                try (NativeImage image = new NativeImage(target.width, target.height, false)) {
-                    captureWithAlpha(target, image);
-                    writePng(image, output);
-                }
-            }
-            if (graphics instanceof ProbabilityCapturingGuiGraphics capturing) {
-                return List.copyOf(capturing.probabilityDraws());
-            }
-            return List.of();
-        } finally {
-            modelView.popPose();
-            RenderSystem.applyModelViewMatrix();
-            RenderSystem.restoreProjectionMatrix();
-            target.destroyBuffers();
-            mainTarget.bindWrite(true);
-            RenderSystem.viewport(0, 0, mainTarget.viewWidth, mainTarget.viewHeight);
-        }
-    }
-
-    static void writePng(NativeImage image, Path output) throws IOException {
-        ExportFiles.replace(output, temporary -> {
-            image.writeToFile(temporary);
-            requireCompletePng(temporary);
+    public static void renderItem(ItemStack stack, int size, Path path) throws IOException {
+        renderGui(size, size, 16, 16, path, () -> {
+            RenderHelper.enableGUIStandardItemLighting();
+            Minecraft.getMinecraft().getRenderItem().renderItemAndEffectIntoGUI(stack, 0, 0);
         });
     }
 
-    static void requireCompletePng(Path file) throws IOException {
-        // Minecraft's PNG callback ignores a successful short write.
-        // Check the framing from the signature without reading image data.
-        ByteBuffer header = ByteBuffer.allocate(Long.BYTES + 2 * Integer.BYTES);
-        try (var channel = Files.newByteChannel(file)) {
-            readPngHeader(channel, header, header.capacity());
-            if (header.getLong() != PNG_SIGNATURE
-                || header.getInt() != PNG_HEADER_BYTES
-                || header.getInt() != PNG_HEADER) {
-                throw new IOException("Invalid encoded PNG header");
-            }
-            channel.position(channel.position() + PNG_HEADER_BYTES + Integer.BYTES);
-            long size = channel.size();
-            boolean hasData = false;
-            for (int chunk = 1; chunk < MAX_PNG_CHUNKS; chunk++) {
-                readPngHeader(channel, header, 2 * Integer.BYTES);
-                int bytes = header.getInt();
-                int type = header.getInt();
-                long offset = channel.position();
-                long next = offset + (long) bytes + Integer.BYTES;
-                if (bytes < 0 || next < offset || next > size) {
-                    break;
+    public static void renderEntity(EntityLivingBase entity, int size, Path path) throws IOException {
+        RenderManager manager = Minecraft.getMinecraft().getRenderManager();
+        boolean shadows = manager.isRenderShadow();
+        float previous = manager.playerViewY;
+        float lightX = OpenGlHelper.lastBrightnessX, lightY = OpenGlHelper.lastBrightnessY;
+        try {
+            manager.setRenderShadow(false);
+            manager.setPlayerViewY(180);
+            // A collision box can be much smaller than a mesh (horns, wings, long tails).
+            // Measure the actual alpha silhouette and leave a consistent margin on all four sides.
+            int sample = Math.min(4096, size * 2);
+            float scale = sample * .55f / Math.max(.25f, Math.max(entity.height, entity.width * 1.42f));
+            for (int attempt = 0; attempt < 4; attempt++, scale *= .55f) {
+                float zoom = scale;
+                BufferedImage frame = capture(sample, sample, sample, sample, () -> {
+                    GlStateManager.translate(sample * .5f, sample * .5f, 0);
+                    GlStateManager.scale(-zoom, zoom, zoom);
+                    GlStateManager.rotate(180, 0, 0, 1);
+                    RenderHelper.enableStandardItemLighting();
+                    GlStateManager.rotate(15, 1, 0, 0);
+                    GlStateManager.rotate(-35, 0, 1, 0);
+                    GlStateManager.translate(0, -entity.height * .5f, 0);
+                    GlStateManager.enableRescaleNormal();
+                    OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240, 240);
+                    manager.renderEntity(entity, 0, 0, 0, 0, 0, false);
+                });
+                BufferedImage result = fitEntity(frame, size);
+                if (result != null) {
+                    write(result, path);
+                    return;
                 }
-                if (type == PNG_END) {
-                    if (hasData && bytes == 0 && next == size) {
-                        readPngHeader(channel, header, Integer.BYTES);
-                        if (header.getInt() == PNG_END_CRC) {
-                            return;
-                        }
-                    }
-                    break;
-                }
-                hasData |= type == PNG_DATA && bytes > 0;
-                channel.position(next);
             }
+            throw new IOException("No unobstructed entity silhouette");
+        } finally {
+            OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, lightX, lightY);
+            manager.setPlayerViewY(previous);
+            manager.setRenderShadow(shadows);
         }
-        throw new IOException("Incomplete encoded PNG");
     }
 
-    private static void readPngHeader(SeekableByteChannel channel, ByteBuffer buffer, int bytes) throws IOException {
-        buffer.clear().limit(bytes);
-        while (buffer.hasRemaining()) {
-            if (channel.read(buffer) <= 0) {
-                throw new IOException("Incomplete encoded PNG");
-            }
+    static BufferedImage fitEntity(BufferedImage frame, int size) {
+        int width = frame.getWidth(), height = frame.getHeight();
+        int left = width, right = -1, top = height, bottom = -1;
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            if ((frame.getRGB(x, y) >>> 24) == 0) continue;
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
         }
-        buffer.flip();
+        if (right < left || left == 0 || top == 0 || right == width - 1 || bottom == height - 1) return null;
+        double ratio = .92 * size / Math.max(right - left + 1, bottom - top + 1);
+        int w = Math.max(1, (int) Math.round((right - left + 1) * ratio));
+        int h = Math.max(1, (int) Math.round((bottom - top + 1) * ratio));
+        int x = (size - w) / 2, y = (size - h) / 2;
+        BufferedImage result = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = result.createGraphics();
+        try {
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(frame, x, y, x + w, y + h, left, top, right + 1, bottom + 1, null);
+        } finally {
+            g.dispose();
+        }
+        return result;
     }
 
-    private static void captureWithAlpha(RenderTarget target, NativeImage image) {
-        RenderSystem.bindTexture(target.getColorTextureId());
-        // Screenshot.takeScreenshot(..., true) forces every alpha byte to 255.
-        // Download directly so the transparent framebuffer clear remains transparent in the PNG.
-        image.downloadTexture(0, false);
-        image.flipY();
+    public static void renderGui(int width, int height, int logicalW, int logicalH, Path output, Runnable draw)
+            throws IOException {
+        write(capture(width, height, logicalW, logicalH, draw), output);
+    }
+
+    public static BufferedImage renderJei(int width, int height, Runnable draw) {
+        return capture(width, height, width, height, draw);
+    }
+
+    private static BufferedImage capture(int width, int height, int logicalW, int logicalH, Runnable draw) {
+        if (!OpenGlHelper.isFramebufferEnabled()) throw new IllegalStateException("Framebuffer support required");
+        if (width <= 0 || height <= 0 || (long) width * height > 16777216L) {
+            throw new IllegalArgumentException("Invalid framebuffer dimensions");
+        }
+        ByteBuffer buffer = BufferUtils.createByteBuffer(width * height * 4);
+        isolated(() -> {
+            Framebuffer target = new Framebuffer(width, height, true);
+            try {
+                target.setFramebufferColor(0, 0, 0, 0);
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                GlStateManager.colorMask(true, true, true, true);
+                GlStateManager.depthMask(true);
+                target.framebufferClear();
+                target.bindFramebuffer(true);
+                GlStateManager.matrixMode(GL11.GL_PROJECTION);
+                GlStateManager.loadIdentity();
+                GlStateManager.ortho(0, logicalW, logicalH, 0, -2000, 2000);
+                GlStateManager.matrixMode(GL11.GL_MODELVIEW);
+                GlStateManager.loadIdentity();
+                GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
+                GlStateManager.enableTexture2D();
+                GlStateManager.disableLighting();
+                GlStateManager.disableFog();
+                GlStateManager.enableDepth();
+                GlStateManager.depthFunc(GL11.GL_LEQUAL);
+                GlStateManager.enableAlpha();
+                GlStateManager.alphaFunc(GL11.GL_GREATER, 0);
+                GlStateManager.enableBlend();
+                GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                    GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GlStateManager.color(1, 1, 1, 1);
+                draw.run();
+                target.bindFramebuffer(true);
+                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+                GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+                GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
+                GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0);
+                GL11.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
+            } finally {
+                target.deleteFramebuffer();
+            }
+        });
+        return flip(buffer, width, height);
+    }
+
+    public static void isolated(Runnable draw) {
+        int previous = GL11.glGetInteger(EXTFramebufferObject.GL_FRAMEBUFFER_BINDING_EXT);
+        int mode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
+        int projection = GL11.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH);
+        int model = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
+        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_STACK_DEPTH);
+        int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glPushClientAttrib(GL11.GL_CLIENT_PIXEL_STORE_BIT);
+        for (int m : new int[]{GL11.GL_TEXTURE, GL11.GL_PROJECTION, GL11.GL_MODELVIEW}) {
+            GL11.glMatrixMode(m);
+            GL11.glPushMatrix();
+        }
+        try {
+            draw.run();
+        } finally {
+            GlStateManager.setActiveTexture(unit);
+            unwind(GL11.GL_MODELVIEW, GL11.GL_MODELVIEW_STACK_DEPTH, model);
+            unwind(GL11.GL_PROJECTION, GL11.GL_PROJECTION_STACK_DEPTH, projection);
+            unwind(GL11.GL_TEXTURE, GL11.GL_TEXTURE_STACK_DEPTH, texture);
+            GL11.glMatrixMode(mode);
+            GL11.glPopClientAttrib();
+            GL11.glPopAttrib();
+            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, previous);
+            syncCache(unit);
+        }
+    }
+
+    private static void unwind(int mode, int key, int oldDepth) {
+        GL11.glMatrixMode(mode);
+        for (int depth = GL11.glGetInteger(key); depth > oldDepth; depth--) GL11.glPopMatrix();
+    }
+
+    // glPopAttrib restores the driver, but Minecraft also caches state on the Java side.
+    private static void syncCache(int active) {
+        for (int unit : new int[]{OpenGlHelper.lightmapTexUnit, OpenGlHelper.defaultTexUnit, active}) {
+            GlStateManager.setActiveTexture(unit);
+            if (GL11.glIsEnabled(GL11.GL_TEXTURE_2D)) GlStateManager.enableTexture2D(); else GlStateManager.disableTexture2D();
+            GlStateManager.bindTexture(GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+        }
+        if (GL11.glIsEnabled(GL11.GL_BLEND)) GlStateManager.enableBlend(); else GlStateManager.disableBlend();
+        GlStateManager.tryBlendFuncSeparate(GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB), GL11.glGetInteger(GL14.GL_BLEND_DST_RGB),
+            GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA), GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA));
+        if (GL11.glIsEnabled(GL11.GL_ALPHA_TEST)) GlStateManager.enableAlpha(); else GlStateManager.disableAlpha();
+        GlStateManager.alphaFunc(GL11.glGetInteger(GL11.GL_ALPHA_TEST_FUNC), GL11.glGetFloat(GL11.GL_ALPHA_TEST_REF));
+        if (GL11.glIsEnabled(GL11.GL_DEPTH_TEST)) GlStateManager.enableDepth(); else GlStateManager.disableDepth();
+        GlStateManager.depthMask(GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK));
+        GlStateManager.depthFunc(GL11.glGetInteger(GL11.GL_DEPTH_FUNC));
+        if (GL11.glIsEnabled(GL11.GL_LIGHTING)) GlStateManager.enableLighting(); else GlStateManager.disableLighting();
+        for (int i = 0; i < 8; i++) {
+            if (GL11.glIsEnabled(GL11.GL_LIGHT0 + i)) GlStateManager.enableLight(i); else GlStateManager.disableLight(i);
+        }
+        if (GL11.glIsEnabled(GL11.GL_FOG)) GlStateManager.enableFog(); else GlStateManager.disableFog();
+        if (GL11.glIsEnabled(GL11.GL_CULL_FACE)) GlStateManager.enableCull(); else GlStateManager.disableCull();
+        if (GL11.glIsEnabled(GL11.GL_COLOR_MATERIAL)) GlStateManager.enableColorMaterial(); else GlStateManager.disableColorMaterial();
+        if (GL11.glIsEnabled(GL12.GL_RESCALE_NORMAL)) GlStateManager.enableRescaleNormal(); else GlStateManager.disableRescaleNormal();
+        GlStateManager.shadeModel(GL11.glGetInteger(GL11.GL_SHADE_MODEL));
+        FloatBuffer rgba = BufferUtils.createFloatBuffer(16);
+        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, rgba);
+        GlStateManager.color(rgba.get(0), rgba.get(1), rgba.get(2), rgba.get(3));
+    }
+
+    static BufferedImage flip(ByteBuffer rgba, int width, int height) {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        for (int y = height - 1; y >= 0; y--) {
+            for (int x = 0; x < width; x++) {
+                int r = rgba.get() & 255, g = rgba.get() & 255, b = rgba.get() & 255, a = rgba.get() & 255;
+                image.setRGB(x, y, a << 24 | r << 16 | g << 8 | b);
+            }
+        }
+        return image;
+    }
+
+    public static void write(BufferedImage image, Path output) throws IOException {
+        ExportFiles.replace(output, temporary -> {
+            if (!ImageIO.write(image, "PNG", temporary.toFile())) throw new IOException("No PNG codec");
+        });
     }
 }

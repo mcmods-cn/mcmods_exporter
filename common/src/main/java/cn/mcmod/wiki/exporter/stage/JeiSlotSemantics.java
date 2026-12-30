@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.util.ProbabilityText;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -13,16 +14,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
+import static cn.mcmod.wiki.exporter.util.JsonFiles.copyTree;
+
 /** Enriches JEI's generic OUTPUT slots with conservative byproduct and probability semantics. */
 final class JeiSlotSemantics {
-    private static final List<String> CHANCE_HINTS = List.of(
+    private static final List<String> CHANCE_HINTS = ImmutableList.of(
         "chance", "probability", "probabil", "概率", "几率", "機率", "確率", "шанс"
     );
-    private static final List<String> BYPRODUCT_HINTS = List.of(
+    private static final List<String> BYPRODUCT_HINTS = ImmutableList.of(
         "secondary", "byproduct", "by_product", "bonus", "extra_output", "extra output",
         "副产品", "副產物", "副产物", "副产出", "副輸出", "副输出", "次要产物", "次要產物"
     );
-    private static final List<String> PRIMARY_HINTS = List.of(
+    private static final List<String> PRIMARY_HINTS = ImmutableList.of(
         "primary", "main_output", "main output", "result", "主产品", "主產物", "主要产物", "主要產物"
     );
 
@@ -70,7 +73,7 @@ final class JeiSlotSemantics {
             JsonObject line = element.getAsJsonObject();
             String text = string(line, "text");
             Optional<ProbabilityText.Match> parsed = ProbabilityText.parse(text);
-            if (parsed.isEmpty()) {
+            if (!parsed.isPresent()) {
                 continue;
             }
             String translationKey = string(line, "translation_key");
@@ -87,10 +90,10 @@ final class JeiSlotSemantics {
         }
         applyChance(slot, selected.match(), "jei_slot_tooltip");
         if (selected.line().has("texts")) {
-            slot.add("chance_texts", selected.line().get("texts").deepCopy());
+            slot.add("chance_texts", copyTree(selected.line().get("texts")));
         }
         if (selected.line().has("translation_key")) {
-            slot.add("chance_translation_key", selected.line().get("translation_key").deepCopy());
+            slot.add("chance_translation_key", copyTree(selected.line().get("translation_key")));
         }
     }
 
@@ -204,6 +207,16 @@ final class JeiSlotSemantics {
         return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
 
-    private record TooltipChance(ProbabilityText.Match match, JsonObject line) {
+    private static final class TooltipChance {
+        private final ProbabilityText.Match match;
+        private final JsonObject line;
+
+        private TooltipChance(ProbabilityText.Match match, JsonObject line) {
+            this.match = match;
+            this.line = line;
+        }
+
+        public ProbabilityText.Match match() { return match; }
+        public JsonObject line() { return line; }
     }
 }

@@ -1,19 +1,24 @@
 package cn.mcmod.wiki.exporter.task;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
+import com.google.common.base.Strings;
+import com.google.common.io.ByteStreams;
 import com.google.gson.JsonObject;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -77,7 +82,7 @@ class ExportReportTest {
 
     private static IOException interruptedWrite(Closeable stageWriter) {
         return assertThrows(IOException.class, () -> {
-            try (stageWriter) {
+            try (Closeable writer = stageWriter) {
                 throw new IOException("Could not write registry data");
             }
         });
@@ -112,13 +117,13 @@ class ExportReportTest {
         }
         report.closeDiagnostics();
         Path log;
-        try (var files = Files.list(logs)) {
-            log = files.findFirst().orElseThrow();
+        try (Stream<Path> files = Files.list(logs)) {
+            log = files.findFirst().orElseThrow(IllegalStateException::new);
         }
         if (Files.getFileAttributeView(log, PosixFileAttributeView.class) != null) {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(log)));
         }
-        String text = Files.readString(log);
+        String text = TestFiles.readString(log);
         assertTrue(text.contains("\"job\":\"example.zip\""));
         assertTrue(text.contains("\"stage\":\"resources\""));
         assertTrue(text.contains("signature=private-fixture"));
@@ -134,13 +139,13 @@ class ExportReportTest {
         assertEquals("object", result.getAsJsonArray("errors").get(0).getAsJsonObject().get("subject").getAsString());
         Path staging = Files.createDirectory(game.resolve("staging"));
         Path zip = game.resolve("example.zip");
-        try (var prepared = ExportArchives.prepare(staging, zip, result.toString(), () -> false)) {
+        try (ExportArchives.PreparedArchive prepared = ExportArchives.prepare(staging, zip, result.toString(), () -> false)) {
             prepared.publish();
         }
         try (ZipFile archive = new ZipFile(zip.toFile())) {
             assertEquals(1, archive.size());
-            try (var manifest = archive.getInputStream(archive.getEntry("manifest.json"))) {
-                String contents = new String(manifest.readAllBytes(), StandardCharsets.UTF_8);
+            try (InputStream manifest = archive.getInputStream(archive.getEntry("manifest.json"))) {
+                String contents = new String(ByteStreams.toByteArray(manifest), StandardCharsets.UTF_8);
                 assertFalse(contents.contains("private"));
                 assertFalse(contents.contains("signature"));
             }
@@ -150,7 +155,7 @@ class ExportReportTest {
     @Test
     void errorStormKeepsTotalsAndAReservedPackageFailure(@TempDir Path game) throws IOException {
         ExportReport report = new ExportReport(game, game.resolve("staging"), "busy.zip");
-        String longMessage = "x".repeat(LocalExportDiagnostics.MAX_DETAIL_CHARS + 100);
+        String longMessage = Strings.repeat("x", LocalExportDiagnostics.MAX_DETAIL_CHARS + 100);
         for (int index = 0; index < 180; index++) {
             report.error("resources", new ResourceLocation("example", "id_" + index), new IOException(longMessage));
         }
@@ -163,8 +168,8 @@ class ExportReportTest {
         assertEquals(181 - ExportReport.MAX_ERROR_SAMPLES, result.get("errors_omitted").getAsInt());
         assertEquals("zip", result.getAsJsonArray("errors").get(ExportReport.MAX_ERROR_SAMPLES - 1)
             .getAsJsonObject().get("subject").getAsString());
-        try (var files = Files.list(game)) {
-            String text = Files.readString(files.findFirst().orElseThrow());
+        try (Stream<Path> files = Files.list(game)) {
+            String text = TestFiles.readString(files.findFirst().orElseThrow(IllegalStateException::new));
             assertTrue(text.contains("[exception exceeded local detail limit]"));
             assertTrue(text.contains("private terminal cause"));
             assertTrue(text.contains("without a stack sample: " + (181 - LocalExportDiagnostics.MAX_SAMPLES)));
@@ -177,7 +182,7 @@ class ExportReportTest {
         ExportReport report = new ExportReport(logs, game.resolve("staging"), "example.zip");
         report.closeDiagnostics();
         assertFalse(Files.exists(logs));
-        Files.writeString(logs, "test-only file blocking directory creation");
+        TestFiles.writeString(logs, "test-only file blocking directory creation");
         report.error("resources", new ResourceLocation("example", "../hidden"), new IOException("private path"));
         report.closeDiagnostics();
         JsonObject result = new JsonObject();
@@ -193,7 +198,7 @@ class ExportReportTest {
         ExportReport report = new ExportReport(logs, staging, "example.zip");
         report.error("resources", "local text", new IOException("private detail"));
         report.closeDiagnostics();
-        try (var files = Files.list(logs)) {
+        try (Stream<Path> files = Files.list(logs)) {
             assertEquals(0, files.count());
         }
     }

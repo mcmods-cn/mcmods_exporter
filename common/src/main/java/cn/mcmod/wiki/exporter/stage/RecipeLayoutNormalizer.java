@@ -2,11 +2,13 @@ package cn.mcmod.wiki.exporter.stage;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.crafting.Recipe;
-import net.minecraft.world.item.crafting.ShapedRecipe;
-import net.minecraft.world.item.crafting.ShapelessRecipe;
+import net.minecraftforge.common.crafting.IShapedRecipe;
+import net.minecraftforge.oredict.ShapelessOreRecipe;
+import net.minecraft.item.crafting.IRecipe;
+import net.minecraft.item.crafting.ShapedRecipes;
+import net.minecraft.item.crafting.ShapelessRecipes;
+
+import java.util.Objects;
 
 /** Normalizes Minecraft recipe implementations into stable website-facing layout semantics. */
 final class RecipeLayoutNormalizer {
@@ -18,25 +20,36 @@ final class RecipeLayoutNormalizer {
     }
 
     static void write(JsonObject target, Object recipeLike) {
-        if (!(recipeLike instanceof Recipe<?> recipe)) {
+        if (!(recipeLike instanceof IRecipe)) {
             write(target, new NormalizedLayout("unknown", null, "unavailable"));
             return;
         }
+        IRecipe recipe = (IRecipe) recipeLike;
 
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-        ResourceLocation serializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
-        write(target, classify(
-            recipe,
-            type == null ? null : type.toString(),
-            serializer == null ? null : serializer.toString()
-        ));
+        write(target, classify(recipe, CRAFTING_TYPE, null));
     }
 
-    static NormalizedLayout classify(Recipe<?> recipe, String recipeTypeId, String serializerId) {
-        if (recipe instanceof ShapedRecipe) {
+    static void writeType(JsonObject target, String type) {
+        write(target, classifyIds(type, null));
+    }
+
+    static void writeShapedWrapper(JsonObject target) {
+        write(target, new NormalizedLayout("shaped", true, "recipe_class"));
+    }
+
+    static void applyJeiShapeless(JsonObject target) {
+        // An explicit declaration by the JEI recipe type can resolve an otherwise
+        // unknown layout. Keep authoritative vanilla and machine classifications.
+        if ("unknown".equals(target.get("layout_kind").getAsString())) {
+            write(target, new NormalizedLayout("shapeless", false, "recipe_type"));
+        }
+    }
+
+    static NormalizedLayout classify(IRecipe recipe, String recipeTypeId, String serializerId) {
+        if (recipe instanceof ShapedRecipes || recipe instanceof IShapedRecipe) {
             return new NormalizedLayout("shaped", true, "recipe_class");
         }
-        if (recipe instanceof ShapelessRecipe) {
+        if (recipe instanceof ShapelessRecipes || recipe instanceof ShapelessOreRecipe) {
             return new NormalizedLayout("shapeless", false, "recipe_class");
         }
         return classifyIds(recipeTypeId, serializerId);
@@ -68,6 +81,31 @@ final class RecipeLayoutNormalizer {
         target.addProperty("layout_classification_source", layout.source());
     }
 
-    record NormalizedLayout(String kind, Boolean ordered, String source) {
+    static final class NormalizedLayout {
+        private final String kind;
+        private final Boolean ordered;
+        private final String source;
+
+        NormalizedLayout(String kind, Boolean ordered, String source) {
+            this.kind = kind;
+            this.ordered = ordered;
+            this.source = source;
+        }
+
+        public String kind() { return kind; }
+        public Boolean ordered() { return ordered; }
+        public String source() { return source; }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof NormalizedLayout)) return false;
+            NormalizedLayout other = (NormalizedLayout) value;
+            return Objects.equals(kind, other.kind)
+                && Objects.equals(ordered, other.ordered)
+                && Objects.equals(source, other.source);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(kind, ordered, source);
+        }
     }
 }

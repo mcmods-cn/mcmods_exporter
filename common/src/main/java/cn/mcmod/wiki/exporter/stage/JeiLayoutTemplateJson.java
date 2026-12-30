@@ -14,12 +14,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static cn.mcmod.wiki.exporter.util.JsonFiles.copyTree;
+
 /** Splits JEI slot geometry from recipe-specific ingredient bindings. */
 final class JeiLayoutTemplateJson {
     private JeiLayoutTemplateJson() {
     }
 
     static Split split(JsonArray serializedSlots) {
+        return split(serializedSlots, null);
+    }
+
+    static Split split(JsonArray serializedSlots, java.awt.image.BufferedImage image) {
         List<JsonObject> ordered = new ArrayList<>();
         for (JsonElement element : serializedSlots) {
             ordered.add(element.getAsJsonObject());
@@ -48,17 +54,19 @@ final class JeiLayoutTemplateJson {
             templateSlots.add(templateSlot);
 
             JsonArray alternatives = source.getAsJsonArray("alternatives");
-            boolean ingredientPresent = alternatives != null && !alternatives.isEmpty();
+            boolean ingredientPresent = alternatives != null && alternatives.size() > 0;
             JsonObject binding = new JsonObject();
             binding.addProperty("slot_id", slotId);
             binding.addProperty("semantic_role", role);
             binding.addProperty("ingredient_present", ingredientPresent);
             binding.addProperty("clickable", ingredientPresent && coordinatesAvailable);
-            binding.add("alternatives", alternatives == null ? new JsonArray() : alternatives.deepCopy());
+            binding.add("alternatives", alternatives == null ? new JsonArray() : copyTree(alternatives));
             if (!ingredientPresent) {
                 binding.addProperty("placeholder_item", "minecraft:air");
             }
             copy(source, binding, "item_tag_equivalent");
+            copy(source, binding, "capacity_mb");
+            copy(source, binding, "show_capacity");
             copy(source, binding, "role_source");
             copy(source, binding, "chance_available");
             copy(source, binding, "chance");
@@ -73,7 +81,7 @@ final class JeiLayoutTemplateJson {
             bindings.add(binding);
         }
 
-        return new Split(templateId(templateSlots), templateSlots, bindings);
+        return new Split(templateId(templateSlots, image), templateSlots, bindings);
     }
 
     private static String sortKey(JsonObject slot) {
@@ -91,15 +99,26 @@ final class JeiLayoutTemplateJson {
             + padded(integer(slot, "index"));
     }
 
-    private static String templateId(JsonArray templateSlots) {
+    private static String templateId(JsonArray templateSlots, java.awt.image.BufferedImage image) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             JsonArray identitySlots = new JsonArray();
             for (JsonElement element : templateSlots) {
-                JsonObject identity = element.getAsJsonObject().deepCopy();
+                JsonObject identity = copyTree(element.getAsJsonObject());
                 identity.addProperty("role", identityRole(identity));
                 identity.remove("jei_role");
                 identitySlots.add(identity);
+            }
+            if (image != null) {
+                for (int y = 0; y < image.getHeight(); y++) {
+                    for (int x = 0; x < image.getWidth(); x++) {
+                        int pixel = image.getRGB(x, y);
+                        digest.update((byte) (pixel >>> 24));
+                        digest.update((byte) (pixel >>> 16));
+                        digest.update((byte) (pixel >>> 8));
+                        digest.update((byte) pixel);
+                    }
+                }
             }
             byte[] hash = digest.digest(identitySlots.toString().getBytes(StandardCharsets.UTF_8));
             StringBuilder value = new StringBuilder("template_");
@@ -114,7 +133,7 @@ final class JeiLayoutTemplateJson {
 
     private static void copy(JsonObject source, JsonObject target, String key) {
         if (source.has(key)) {
-            target.add(key, source.get(key).deepCopy());
+            target.add(key, copyTree(source.get(key)));
         }
     }
 
@@ -141,6 +160,19 @@ final class JeiLayoutTemplateJson {
         return String.format(Locale.ROOT, "%011d", value);
     }
 
-    record Split(String templateId, JsonArray templateSlots, JsonArray bindings) {
+    static final class Split {
+        private final String templateId;
+        private final JsonArray templateSlots;
+        private final JsonArray bindings;
+
+        Split(String templateId, JsonArray templateSlots, JsonArray bindings) {
+            this.templateId = templateId;
+            this.templateSlots = templateSlots;
+            this.bindings = bindings;
+        }
+
+        public String templateId() { return templateId; }
+        public JsonArray templateSlots() { return templateSlots; }
+        public JsonArray bindings() { return bindings; }
     }
 }

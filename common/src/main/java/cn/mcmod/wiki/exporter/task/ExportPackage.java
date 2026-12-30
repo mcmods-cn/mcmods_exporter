@@ -44,10 +44,10 @@ final class ExportPackage {
 
     // Called by the client after its last world, resource and cancellation checks.
     void publish() throws IOException {
-        var prepared = await(preparation);
+        ExportArchives.PreparedArchive prepared = await(preparation);
         prepared.publish();
         finalization = worker.submit(() -> {
-            try (prepared) {
+            try (ExportArchives.PreparedArchive closeable = prepared) {
                 ExportArchives.deleteTree(staging);
             }
             return null;
@@ -59,7 +59,7 @@ final class ExportPackage {
         requestCancellation();
         Future<ExportArchives.PreparedArchive> pending = preparation;
         finalization = worker.submit(() -> {
-            try (var discarded = unpublishedArchive(pending)) {
+            try (ExportArchives.PreparedArchive discarded = unpublishedArchive(pending)) {
                 JsonFiles.writeSerialized(staging.resolve("manifest.json"), manifest);
             }
             return null;
@@ -100,7 +100,8 @@ final class ExportPackage {
                 } catch (ExecutionException exception) {
                     Throwable cause = exception.getCause();
                     ExportReport.rethrowFatal(cause);
-                    if (cause instanceof IOException failure) {
+                    if (cause instanceof IOException) {
+                        IOException failure = (IOException) cause;
                         throw failure;
                     }
                     throw new IOException("Export filesystem task failed", cause);

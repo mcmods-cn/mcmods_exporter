@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.util;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -10,19 +11,21 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 
+import static cn.mcmod.wiki.exporter.util.JsonFiles.copyTree;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JsonFilesNullPreservationTest {
     @Test
     void failedReplacementLeavesExistingContentsAndNoTemporaryJson(@TempDir Path directory) throws IOException {
         Path occupied = Files.createDirectory(directory.resolve("index.json"));
-        Path original = Files.writeString(occupied.resolve("contents"), "previous data");
+        Path original = TestFiles.writeString(occupied.resolve("contents"), "previous data");
 
         assertThrows(IOException.class, () -> JsonFiles.write(occupied, new JsonObject()));
 
-        assertEquals("previous data", Files.readString(original));
-        try (var entries = Files.list(directory)) {
+        assertEquals("previous data", TestFiles.readString(original));
+        try (Stream<Path> entries = Files.list(directory)) {
             assertEquals(1, entries.count());
         }
     }
@@ -43,11 +46,11 @@ class JsonFilesNullPreservationTest {
         alternatives.add(ingredient);
         alternatives.add(JsonNull.INSTANCE);
         recipe.add("alternatives", alternatives);
-        JsonObject before = recipe.deepCopy();
+        JsonObject before = copyTree(recipe);
 
         Path file = directory.resolve("nested/recipe.json");
         JsonFiles.write(file, recipe);
-        JsonObject persisted = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        JsonObject persisted = new JsonParser().parse(TestFiles.readString(file)).getAsJsonObject();
 
         assertEquals(before, recipe, "writing must not mutate the supplied tree");
         assertEquals(before, persisted, "the actual file must preserve all supplied JsonElement values");

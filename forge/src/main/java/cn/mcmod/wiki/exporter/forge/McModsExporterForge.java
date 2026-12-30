@@ -4,79 +4,67 @@ import cn.mcmod.wiki.exporter.ExportBootstrap;
 import cn.mcmod.wiki.exporter.McModsExporter;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
-import com.mojang.brigadier.arguments.StringArgumentType;
-import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.Component;
-import net.minecraftforge.client.event.RegisterClientCommandsEvent;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.IReloadableResourceManager;
+import net.minecraft.command.CommandBase;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.GameShuttingDownEvent;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.loading.FMLEnvironment;
-import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.common.event.FMLInitializationEvent;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+import net.minecraftforge.fml.common.gameevent.TickEvent;
 
-import java.util.function.Consumer;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 
-@Mod(McModsExporter.MOD_ID)
+@Mod(modid = McModsExporter.MOD_ID, version = McModsExporter.VERSION, name = "mcmods_exporter",
+    clientSideOnly = true, acceptableRemoteVersions = "*", acceptedMinecraftVersions = "[1.12.2]",
+    dependencies = "required-after:jei")
 public final class McModsExporterForge {
-    public McModsExporterForge() {
-        if (FMLEnvironment.dist == Dist.CLIENT) {
-            MinecraftForge.EVENT_BUS.addListener(McModsExporterForge::onClientTick);
-            MinecraftForge.EVENT_BUS.addListener(McModsExporterForge::onClientStopping);
-            MinecraftForge.EVENT_BUS.addListener(McModsExporterForge::onRegisterCommands);
+    @Mod.EventHandler public void init(FMLInitializationEvent event) {
+        MinecraftForge.EVENT_BUS.register(this);
+        ClientCommandHandler.instance.registerCommand(new ExportCommand());
+        ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
+            .registerReloadListener(manager -> ExportCoordinator.get().cancel());
+    }
+
+    @SubscribeEvent public void tick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) ExportBootstrap.tick(Minecraft.getMinecraft());
+    }
+
+    private static final class ExportCommand extends CommandBase {
+        @Override public String getName() { return "mcmods_export"; }
+        @Override public int getRequiredPermissionLevel() { return 0; }
+        @Override public String getUsage(ICommandSender sender) {
+            return "/mcmods_export <modid[,modid]|all> [data|images|all] | status | cancel";
         }
-    }
 
-    private static void onClientStopping(GameShuttingDownEvent event) {
-        ExportCoordinator.get().clientStopping();
-    }
-
-    private static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) {
-            ExportBootstrap.tick(net.minecraft.client.Minecraft.getInstance());
+        @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {
+            ExportCoordinator coordinator = ExportCoordinator.get();
+            if (args.length == 1 && "status".equals(args[0])) {
+                sender.sendMessage(new TextComponentString(coordinator.status()));
+            } else if (args.length == 1 && "cancel".equals(args[0])) {
+                sender.sendMessage(new TextComponentString(coordinator.cancel() ? "Cancelling export" : coordinator.status()));
+            } else if (args.length < 1 || args.length > 2 || !args[0].matches("[a-z0-9_.-]+(,[a-z0-9_.-]+)*")
+                    || args.length == 2 && !Arrays.asList("all", "data", "images").contains(args[1])) {
+                sender.sendMessage(new TextComponentString(getUsage(sender)));
+            } else {
+                ExportBootstrap.startManual(args[0], args.length == 2 ? ExportProfile.parse(args[1]) : null, sender::sendMessage);
+            }
         }
-    }
 
-    private static void onRegisterCommands(RegisterClientCommandsEvent event) {
-        event.getDispatcher().register(
-            Commands.literal("mcmods_export")
-                .executes(context -> start(context.getSource()::sendSystemMessage, "all", ExportProfile.ALL))
-                .then(Commands.literal("status").executes(context -> {
-                    context.getSource().sendSystemMessage(Component.literal("[mcmods_exporter] " + ExportCoordinator.get().status()));
-                    return 1;
-                }))
-                .then(Commands.literal("cancel").executes(context -> {
-                    boolean cancelled = ExportCoordinator.get().cancel();
-                    context.getSource().sendSystemMessage(Component.literal(cancelled ? "[mcmods_exporter] 已请求取消。" : "[mcmods_exporter] 当前没有任务。"));
-                    return cancelled ? 1 : 0;
-                }))
-                .then(Commands.argument("namespace", StringArgumentType.word())
-                    .suggests((context, builder) -> {
-                        builder.suggest("all");
-                        ExportBootstrap.availableNamespaces().forEach(builder::suggest);
-                        return builder.buildFuture();
-                    })
-                    .executes(context -> start(
-                        context.getSource()::sendSystemMessage,
-                        StringArgumentType.getString(context, "namespace"),
-                        ExportProfile.ALL
-                    ))
-                    .then(Commands.argument("profile", StringArgumentType.word())
-                        .suggests((context, builder) -> {
-                            builder.suggest("all");
-                            builder.suggest("data");
-                            builder.suggest("images");
-                            return builder.buildFuture();
-                        })
-                        .executes(context -> start(
-                            context.getSource()::sendSystemMessage,
-                            StringArgumentType.getString(context, "namespace"),
-                            ExportProfile.parse(StringArgumentType.getString(context, "profile"))
-                        ))))
-        );
-    }
-
-    private static int start(Consumer<Component> notifier, String namespace, ExportProfile profile) {
-        return ExportBootstrap.startManual(namespace, profile, notifier) ? 1 : 0;
+        @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, BlockPos pos) {
+            if (args.length == 1) {
+                Set<String> suggestions = ExportBootstrap.availableNamespaces();
+                suggestions.addAll(Arrays.asList("status", "cancel", "all"));
+                return getListOfStringsMatchingLastWord(args, suggestions);
+            }
+            return getListOfStringsMatchingLastWord(args, "all", "data", "images");
+        }
     }
 }

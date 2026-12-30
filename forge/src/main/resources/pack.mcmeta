@@ -1,6 +1,1 @@
-{
-  "pack": {
-    "description": "MC百科数据导出器资源",
-    "pack_format": 15
-  }
-}
+{"pack":{"description":"mcmods_exporter","pack_format":3}}

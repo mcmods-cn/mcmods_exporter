@@ -1,35 +1,22 @@
 package cn.mcmod.wiki.exporter.stage;
 
-import cn.mcmod.wiki.exporter.render.ObjVertexConsumer;
-import com.mojang.blaze3d.vertex.PoseStack;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.blockentity.ChestRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.model.ModelChest;
+import com.google.gson.*;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class ChestUvModelTest {
-    @Test
-    void singleAndDoubleChestLayersExposeCompleteQuadUvs() {
-        ObjVertexConsumer single = capture(ChestRenderer.createSingleBodyLayer().bakeRoot());
-        ObjVertexConsumer left = capture(ChestRenderer.createDoubleBodyLeftLayer().bakeRoot());
-        ObjVertexConsumer right = capture(ChestRenderer.createDoubleBodyRightLayer().bakeRoot());
-
-        assertEquals(18, single.faceCount());
-        assertEquals(18, left.faceCount());
-        assertEquals(18, right.faceCount());
-        assertTrue(single.meshJson("block_units", "source_texture_normalized")
-            .getAsJsonArray("faces")
-            .get(0)
-            .getAsJsonObject()
-            .has("uv_bounds"));
-    }
-
-    private static ObjVertexConsumer capture(net.minecraft.client.model.geom.ModelPart model) {
-        ObjVertexConsumer consumer = new ObjVertexConsumer();
-        model.render(new PoseStack(), consumer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
-        return consumer;
+    @Test void chestModelBoxesHaveNondegenerateUvAndUnitNormals() {
+        JsonObject mesh = ClassicModel.mesh(new ModelChest()).meshJson("block_units", "source_texture_normalized");
+        assertEquals(18, mesh.get("quad_count").getAsInt());
+        for (JsonElement face : mesh.getAsJsonArray("faces")) {
+            JsonObject bounds = face.getAsJsonObject().getAsJsonObject("uv_bounds");
+            assertTrue(bounds.get("u_max").getAsDouble() > bounds.get("u_min").getAsDouble());
+            assertTrue(bounds.get("v_max").getAsDouble() > bounds.get("v_min").getAsDouble());
+            JsonArray normal = face.getAsJsonObject().getAsJsonArray("vertices").get(0).getAsJsonObject().getAsJsonArray("normal");
+            double norm = 0;
+            for (JsonElement v : normal) norm += v.getAsDouble() * v.getAsDouble();
+            assertEquals(1, norm, .00001);
+        }
     }
 }

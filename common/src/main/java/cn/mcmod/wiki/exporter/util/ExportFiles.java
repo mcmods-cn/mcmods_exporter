@@ -1,6 +1,6 @@
 package cn.mcmod.wiki.exporter.util;
 
-import net.minecraft.server.packs.resources.IoSupplier;
+import com.google.common.io.ByteStreams;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,10 +19,15 @@ public final class ExportFiles {
     private ExportFiles() {
     }
 
-    public static void copy(Path file, IoSupplier<InputStream> source) throws IOException {
+    @FunctionalInterface
+    public interface InputSource {
+        InputStream get() throws IOException;
+    }
+
+    public static void copy(Path file, InputSource source) throws IOException {
         replace(file, temporary -> {
             try (InputStream input = source.get(); OutputStream output = Files.newOutputStream(temporary)) {
-                input.transferTo(output);
+                ByteStreams.copy(input, output);
             }
         });
     }

@@ -1,25 +1,28 @@
 package cn.mcmod.wiki.exporter.task;
 
 import cn.mcmod.wiki.exporter.config.ExportConfig;
+import cn.mcmod.wiki.exporter.util.ComponentLocalizer;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
+import cn.mcmod.wiki.exporter.stage.ClassicStacks;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public final class ExportContext {
     private final Minecraft minecraft;
@@ -33,7 +36,7 @@ public final class ExportContext {
     public ExportContext(Minecraft minecraft, ExportConfig config, Path root, ExportReport report) {
         this.minecraft = minecraft;
         this.config = config;
-        this.root = root;
+        this.root = root.toAbsolutePath().normalize();
         this.report = report;
         this.languages = new ArrayList<>(config.languages());
     }
@@ -66,7 +69,7 @@ public final class ExportContext {
         LinkedHashSet<String> merged = new LinkedHashSet<>(languages);
         merged.addAll(discoveredLanguages);
         languages.clear();
-        languages.addAll(merged.stream().sorted().toList());
+        languages.addAll(merged.stream().sorted().collect(Collectors.toList()));
         resolvedTranslations.clear();
     }
 
@@ -85,10 +88,10 @@ public final class ExportContext {
         return names;
     }
 
-    public JsonObject componentNames(Component component) {
+    public JsonObject componentNames(ITextComponent component) {
         JsonObject names = new JsonObject();
         for (String language : languages) {
-            names.addProperty(language, cn.mcmod.wiki.exporter.util.ComponentLocalizer.localize(
+            names.addProperty(language, ComponentLocalizer.localize(
                 component,
                 translationsFor(language)
             ));
@@ -96,8 +99,8 @@ public final class ExportContext {
         return names;
     }
 
-    public String localize(Component component, String language) {
-        return cn.mcmod.wiki.exporter.util.ComponentLocalizer.localize(
+    public String localize(ITextComponent component, String language) {
+        return ComponentLocalizer.localize(
             component,
             translationsFor(language)
         );
@@ -108,11 +111,11 @@ public final class ExportContext {
     }
 
     private Map<String, String> buildTranslationsFor(String language) {
-        Map<String, String> selected = translations.getOrDefault(language, Map.of());
+        Map<String, String> selected = translations.getOrDefault(language, ImmutableMap.of());
         if ("en_us".equals(language)) {
             return selected;
         }
-        Map<String, String> english = translations.getOrDefault("en_us", Map.of());
+        Map<String, String> english = translations.getOrDefault("en_us", ImmutableMap.of());
         if (english.isEmpty()) {
             return selected;
         }
@@ -125,16 +128,23 @@ public final class ExportContext {
         JsonFiles.write(ExportPaths.safeResolve(root, relativePath), json);
     }
 
-    public static JsonObject stackJson(ItemStack stack) {
+    private final ClassicStacks stacks = new ClassicStacks(this);
+    public ClassicStacks stacks() { return stacks; }
+
+    public JsonObject stackJson(ItemStack stack) {
         JsonObject json = new JsonObject();
         if (stack == null || stack.isEmpty()) {
             json.addProperty("empty", true);
             return json;
         }
-        json.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        json.addProperty("item", stacks.id(stack).toString());
         json.addProperty("count", stack.getCount());
-        if (stack.hasTag()) {
-            json.addProperty("nbt_snbt", stack.getTag().toString());
+        if (stack.isItemStackDamageable() && stack.getItemDamage() != 0) {
+            net.minecraft.nbt.NBTTagCompound tag = stack.hasTagCompound() ? stack.getTagCompound().copy() : new net.minecraft.nbt.NBTTagCompound();
+            tag.setInteger("Damage", stack.getItemDamage());
+            json.addProperty("nbt_snbt", tag.toString());
+        } else if (stack.hasTagCompound()) {
+            json.addProperty("nbt_snbt", stack.getTagCompound().toString());
         }
         return json;
     }

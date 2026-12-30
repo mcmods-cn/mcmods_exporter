@@ -9,19 +9,18 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.IResourceManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import net.minecraft.entity.Entity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.client.renderer.ItemModelMesher;
+import net.minecraft.client.renderer.block.model.ModelResourceLocation;
+import net.minecraftforge.client.ItemModelMesherForge;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -35,10 +34,10 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Copies the transitive client-resource closure for registered content instead
@@ -52,11 +51,9 @@ public final class ResourceStage implements ExportStage {
     private final Map<String, ExportedResource> exported = new TreeMap<>();
     private final JsonArray files = new JsonArray();
     private final Map<String, Integer> counts = new TreeMap<>();
-    private ResourceManager manager;
-    private Iterator<Map.Entry<ResourceKey<Block>, Block>> blocks;
-    private Iterator<Map.Entry<ResourceKey<Item>, Item>> items;
-    private Iterator<Map.Entry<ResourceKey<EntityType<?>>, EntityType<?>>> entities = Collections.emptyIterator();
-    private Iterator<Map.Entry<ResourceKey<Block>, Block>> blockEntities = Collections.emptyIterator();
+    private IResourceManager manager;
+    private Iterator<ResourceLocation> items, blocks;
+    private Iterator<ResourceLocation> entities = Collections.emptyIterator();
     private Iterator<ExportedResource> indexEntries;
     private int dependencyCount;
 
@@ -67,42 +64,39 @@ public final class ResourceStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        var minecraft = context.minecraft();
-        var selectedBlocks = prepare(context, minecraft.getResourceManager());
-        if (minecraft.level != null) {
-            entities = matchingEntries(context, BuiltInRegistries.ENTITY_TYPE).iterator();
-        }
-        blockEntities = selectedBlocks.stream().filter(entry -> entry.getValue() instanceof EntityBlock).iterator();
+        prepare(context.minecraft().getResourceManager(),
+            RegistryDataStage.selected(context, ForgeRegistries.BLOCKS.getKeys()),
+            RegistryDataStage.selected(context, ForgeRegistries.ITEMS.getKeys()));
+        entities = RegistryDataStage.selected(context, ForgeRegistries.ENTITIES.getKeys()).iterator();
     }
 
-    List<Map.Entry<ResourceKey<Block>, Block>> prepare(ExportContext context, ResourceManager manager) {
+    private void enqueueTileTextures(ExportContext context, ResourceLocation id) {
+        ContentAssociationStage.tiles(context, id, (blockId, tile) -> {
+            Object renderer = net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher.instance.getRenderer(tile);
+            if (renderer != null) BlockEntityTextureResolver.textures(renderer).forEach(tex -> enqueue(tex, "block_entity_texture"));
+        });
+    }
+
+    void prepare(IResourceManager manager, List<ResourceLocation> blockIds, List<ResourceLocation> itemIds) {
         this.manager = manager;
-        var selectedBlocks = matchingEntries(context, BuiltInRegistries.BLOCK);
-        blocks = selectedBlocks.iterator();
-        items = matchingEntries(context, BuiltInRegistries.ITEM).iterator();
-        return selectedBlocks;
-    }
-
-    private static <T> List<Map.Entry<ResourceKey<T>, T>> matchingEntries(ExportContext context, Registry<T> registry) {
-        return registry.entrySet().stream()
-            .filter(entry -> context.matches(entry.getKey().location()))
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .toList();
+        blocks = blockIds.iterator();
+        items = itemIds.iterator();
     }
 
     @Override
     public StageResult step(ExportContext context) throws IOException {
         // Seed all roots before following dependencies, so deduplication keeps the first inclusion reason.
         if (blocks.hasNext()) {
-            ResourceLocation id = blocks.next().getKey().location();
+            ResourceLocation id = blocks.next();
+            if (context.minecraft() != null) enqueueTileTextures(context, id);
             enqueue(asset(id, "blockstates/", ".json"), "registered_block");
             enqueue(asset(id, "models/block/", ".json"), "registered_block_fallback_model");
         } else if (items.hasNext()) {
-            enqueue(asset(items.next().getKey().location(), "models/item/", ".json"), "registered_item");
+            ResourceLocation id = items.next();
+            enqueue(asset(id, "models/item/", ".json"), "registered_item");
+            if (context.minecraft() != null) enqueueItemModels(context, id);
         } else if (entities.hasNext()) {
             enqueueDefaultEntityTexture(context, entities.next());
-        } else if (blockEntities.hasNext()) {
-            enqueueBlockEntityTextures(context, blockEntities.next());
         } else if (!pending.isEmpty()) {
             copyResource(context, pending.removeFirst());
         } else {
@@ -119,15 +113,47 @@ public final class ResourceStage implements ExportStage {
         return StageResult.MORE_WORK;
     }
 
+    private void enqueueItemModels(ExportContext context, ResourceLocation id) {
+        if (context.minecraft().getRenderItem() == null) return;
+        ItemModelMesher mesher = context.minecraft().getRenderItem().getItemModelMesher();
+        if (!(mesher instanceof ItemModelMesherForge)) return;
+        Item item = ForgeRegistries.ITEMS.getValue(id);
+        for (ItemStack stack : context.stacks().variants(item).values()) {
+            if (stack.isEmpty()) continue;
+            try {
+                ModelResourceLocation model = ((ItemModelMesherForge) mesher).getLocation(stack);
+                if (model == null || "builtin/missing".equals(model.getPath())) continue;
+                ResourceLocation key = new ResourceLocation(model.getNamespace(), model.getPath());
+                enqueue(asset(key, "models/item/", ".json"), "registered_item_variant");
+                enqueue(asset(key, "blockstates/", ".json"), "registered_item_variant");
+                if (key.getPath().startsWith("block/") || key.getPath().startsWith("item/")) {
+                    enqueue(modelOrCustomFile(key), "registered_item_variant");
+                }
+            } catch (Throwable failure) { context.report().error(ID, id, failure); }
+        }
+    }
+
     private void copyResource(ExportContext context, PendingResource next) {
         try {
-            Optional<Resource> found = manager.getResource(next.id);
-            if (found.isEmpty()) {
+            if ("default_entity_texture".equals(next.reason) && next.id.getPath().startsWith("textures/entity/mcmods_exporter/")) {
+                Path generated = ExportPaths.resourceFile(context.root(), "assets", next.id);
+                if (Files.isRegularFile(generated)) {
+                    exported.put(next.id.toString(), new ExportedResource(next.id, generated, "texture", next.reason, Files.size(generated)));
+                    return;
+                }
+            }
+            IResource found;
+            try {
+                found = manager.getResource(next.id);
+            } catch (FileNotFoundException missing) {
                 context.report().addCount(ID, "missing_optional_dependencies", 1);
                 return;
             }
-            Path target = ExportPaths.resourceFile(context.root(), "assets", next.id);
-            ExportFiles.copy(target, found.get()::open);
+            Path target;
+            try (IResource closeable = found) {
+                target = ExportPaths.resourceFile(context.root(), "assets", next.id);
+                ExportFiles.copy(target, found::getInputStream);
+            }
             long size = Files.size(target);
             String kind = kind(next.id.getPath());
             exported.put(next.id.toString(), new ExportedResource(next.id, target, kind, next.reason, size));
@@ -168,51 +194,11 @@ public final class ResourceStage implements ExportStage {
         context.report().addCount(ID, "external_dependencies", dependencyCount);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private void enqueueDefaultEntityTexture(
-        ExportContext context,
-        Map.Entry<ResourceKey<EntityType<?>>, EntityType<?>> entry
-    ) {
-        Entity entity = null;
+    private void enqueueDefaultEntityTexture(ExportContext context, ResourceLocation id) {
         try {
-            entity = entry.getValue().create(context.minecraft().level);
-            if (entity == null) {
-                return;
-            }
-            net.minecraft.client.renderer.entity.EntityRenderer renderer =
-                context.minecraft().getEntityRenderDispatcher().getRenderer(entity);
-            enqueue(renderer.getTextureLocation(entity), "default_entity_texture");
-        } catch (Throwable throwable) {
-            context.report().error(ID, entry.getKey().location() + ":entity_texture", throwable);
-        } finally {
-            if (entity != null) {
-                entity.discard();
-            }
-        }
-    }
-
-    private void enqueueBlockEntityTextures(
-        ExportContext context,
-        Map.Entry<ResourceKey<Block>, Block> entry
-    ) {
-        EntityBlock block = (EntityBlock) entry.getValue();
-        try {
-            BlockEntity blockEntity = block.newBlockEntity(net.minecraft.core.BlockPos.ZERO, entry.getValue().defaultBlockState());
-            if (blockEntity == null) {
-                return;
-            }
-            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<?> renderer =
-                context.minecraft().getBlockEntityRenderDispatcher().getRenderer(blockEntity);
-            for (BlockEntityTextureResolver.TextureReference reference :
-                BlockEntityTextureResolver.resolve(blockEntity, renderer)) {
-                ResourceLocation file = textureFile(reference.texture());
-                if (manager.getResource(file).isPresent()) {
-                    enqueue(file, "block_entity_texture");
-                }
-            }
-        } catch (Throwable throwable) {
-            context.report().error(ID, entry.getKey().location() + ":block_entity_texture", throwable);
-        }
+            Entity entity = ForgeRegistries.ENTITIES.getValue(id).newInstance(context.minecraft().world);
+            enqueue(EntityModelStage.texture(context, entity), "default_entity_texture");
+        } catch (Throwable failure) { context.report().error(ID, id, failure); }
     }
 
     private void discoverDependencies(
@@ -224,7 +210,7 @@ public final class ResourceStage implements ExportStage {
         try {
             if (path.endsWith(".json")) {
                 try (Reader reader = Files.newBufferedReader(copied, StandardCharsets.UTF_8)) {
-                    JsonElement json = JsonParser.parseReader(reader);
+                    JsonElement json = new JsonParser().parse(reader);
                     scanJson(json, null, false, source);
                 }
             } else if (path.endsWith(".obj")) {
@@ -247,9 +233,7 @@ public final class ResourceStage implements ExportStage {
         }
         if (path.endsWith(".png")) {
             ResourceLocation metadata = new ResourceLocation(source.getNamespace(), source.getPath() + ".mcmeta");
-            if (manager.getResource(metadata).isPresent()) {
-                enqueue(metadata, "texture_metadata");
-            }
+            enqueue(metadata, "texture_metadata");
         }
     }
 
@@ -279,7 +263,7 @@ public final class ResourceStage implements ExportStage {
             return;
         }
         String value = element.getAsString().trim();
-        if (value.isBlank() || value.startsWith("#")) {
+        if (value.trim().isEmpty() || value.startsWith("#")) {
             return;
         }
         String normalizedKey = key == null ? "" : key.toLowerCase(Locale.ROOT);
@@ -287,16 +271,21 @@ public final class ResourceStage implements ExportStage {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null && !id.getPath().equals("builtin/generated") && !id.getPath().equals("builtin/entity")) {
                 enqueue(modelFile(id), "parent_model");
+                if (!value.contains(":")) enqueue(modelFile(new ResourceLocation(value)), "parent_model");
             }
         } else if (normalizedKey.equals("model")) {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null) {
                 enqueue(modelOrCustomFile(id), "referenced_model");
+                if (source.getPath().startsWith("blockstates/") && !id.getPath().startsWith("block/")) {
+                    enqueue(modelOrCustomFile(new ResourceLocation(id.getNamespace(), "block/" + id.getPath())), "referenced_model");
+                }
             }
         } else if (inTextures || normalizedKey.equals("texture")) {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null) {
                 enqueue(textureFile(id), "model_texture");
+                if (!value.contains(":")) enqueue(textureFile(new ResourceLocation(value)), "model_texture");
             }
         }
         if (value.endsWith(".obj") || value.endsWith(".mtl") || value.endsWith(".png")) {
@@ -376,7 +365,9 @@ public final class ResourceStage implements ExportStage {
     }
 
     private void enqueue(ResourceLocation id, String reason) {
-        if (id != null && queued.add(id.toString())) {
+        if (id != null && id.getNamespace().matches("[a-z0-9_-][a-z0-9_.-]*") &&
+            id.getPath().matches("[a-z0-9_./-]+") && !java.util.Arrays.asList(id.getPath().split("/")).contains("..")
+            && queued.add(id.toString())) {
             pending.addLast(new PendingResource(id, reason));
         }
     }
@@ -391,9 +382,38 @@ public final class ResourceStage implements ExportStage {
         return "resource";
     }
 
-    private record PendingResource(ResourceLocation id, String reason) {
+    private static final class PendingResource {
+        private final ResourceLocation id;
+        private final String reason;
+
+        private PendingResource(ResourceLocation id, String reason) {
+            this.id = id;
+            this.reason = reason;
+        }
+
+        public ResourceLocation id() { return id; }
+        public String reason() { return reason; }
     }
 
-    private record ExportedResource(ResourceLocation id, Path path, String kind, String reason, long size) {
+    private static final class ExportedResource {
+        private final ResourceLocation id;
+        private final Path path;
+        private final String kind;
+        private final String reason;
+        private final long size;
+
+        private ExportedResource(ResourceLocation id, Path path, String kind, String reason, long size) {
+            this.id = id;
+            this.path = path;
+            this.kind = kind;
+            this.reason = reason;
+            this.size = size;
+        }
+
+        public ResourceLocation id() { return id; }
+        public Path path() { return path; }
+        public String kind() { return kind; }
+        public String reason() { return reason; }
+        public long size() { return size; }
     }
 }

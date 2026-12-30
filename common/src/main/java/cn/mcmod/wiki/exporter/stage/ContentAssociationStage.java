@@ -1,223 +1,152 @@
 package cn.mcmod.wiki.exporter.stage;
 
-import cn.mcmod.wiki.exporter.task.ExportContext;
-import cn.mcmod.wiki.exporter.task.OnceStage;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.MenuProvider;
-import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.BlockEntityType;
+import cn.mcmod.wiki.exporter.task.*;
+import com.google.gson.*;
+import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.creativetab.CreativeTabs;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.NonNullList;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import java.util.*;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
-/**
- * Exports website-facing relationships that are not represented by a normal
- * registry entry: creative tab membership and block-to-block-entity machines.
- */
 public final class ContentAssociationStage extends OnceStage {
     public static final String ID = "content_associations";
+    @Override public String id() { return ID; }
 
-    @Override
-    public String id() {
-        return ID;
-    }
-
-    @Override
-    protected void run(ExportContext context) throws Exception {
+    @Override protected void run(ExportContext context) throws Exception {
         exportCreativeTabs(context);
-        exportBlockEntitiesAndMachines(context);
-        exportMenuTypes(context);
+        Map<ResourceLocation,Map<ResourceLocation,JsonObject>> byType = new TreeMap<>();
+        for (ResourceLocation root : new TreeSet<>(ForgeRegistries.BLOCKS.getKeys())) {
+            tiles(context, root, (id, tile) -> {
+                ResourceLocation type = TileEntity.getKey(tile.getClass());
+                if (type == null || !(context.matches(type) || context.matches(id))) return;
+                JsonObject block = base(id);
+                Block registered = ForgeRegistries.BLOCKS.getValue(root);
+                block.add("names", context.names(registered.getTranslationKey() + ".name"));
+                Item item = Item.getItemFromBlock(registered);
+                if (item != net.minecraft.init.Items.AIR) {
+                    block.addProperty("item", item.getRegistryName() + id.getPath().substring(root.getPath().length()));
+                }
+                block.addProperty("menu_provider", tile instanceof IInventory);
+                if (tile.getDisplayName() != null) block.add("menu_names", context.componentNames(tile.getDisplayName()));
+                byType.computeIfAbsent(type, key -> new TreeMap<>()).put(id, block);
+            });
+        }
+        JsonArray types = new JsonArray(), machines = new JsonArray();
+        byType.forEach((id, members) -> {
+            JsonObject row = base(id), machine = base(id);
+            JsonArray keys = new JsonArray(), blocks = new JsonArray();
+            members.forEach((key, value) -> { keys.add(key.toString()); blocks.add(value); });
+            row.addProperty("selected_namespace", context.matches(id));
+            row.addProperty("inclusion_reason", context.matches(id) ? "target_type" : "used_by_target_block");
+            row.addProperty("block_count", keys.size());
+            row.add("blocks", keys);
+            types.add(row);
+            machine.addProperty("block_count", blocks.size());
+            machine.add("blocks", blocks);
+            machine.addProperty("recipe_type_relation_source", "jei_category_catalysts");
+            machines.add(machine);
+        });
+        context.writeJson("registries/block_entity_types.json", registry("block_entity_types", types));
+        JsonObject root = new JsonObject();
+        root.addProperty("schema_version", "mcmods-machines/v1");
+        root.addProperty("count", machines.size());
+        root.addProperty("recipe_type_relations", "recipes/jei/categories.json#categories[].catalysts");
+        root.add("machines", machines);
+        context.writeJson("registries/machines.json", root);
+        JsonObject menus = registry("menu_types", new JsonArray());
+        menus.addProperty("association_status", "unavailable");
+        context.writeJson("registries/menu_types.json", menus);
+        context.report().addCount(ID, "machines", machines.size());
     }
 
-    private static void exportCreativeTabs(ExportContext context) throws Exception {
+    interface TileVisitor { void accept(ResourceLocation id, TileEntity tile) throws Exception; }
+
+    static void tiles(ExportContext context, ResourceLocation id, TileVisitor visitor) {
+        Block block = ForgeRegistries.BLOCKS.getValue(id);
+        try {
+            // Facing, power and growth states are not separate inventory objects.
+            // Use the very same address set as the block registry and icon stages.
+            for (Map.Entry<ResourceLocation,ItemStack> row : context.stacks().blockVariants(id).entrySet()) {
+                try {
+                    ItemStack stack = row.getValue();
+                    IBlockState state = row.getKey().equals(id) ? block.getDefaultState() :
+                        block.getStateFromMeta(stack.getMetadata());
+                    if (!block.hasTileEntity(state)) continue;
+                    TileEntity tile = block.createTileEntity(context.minecraft().world, state);
+                    if (tile == null) continue;
+                    tile.setWorld(context.minecraft().world);
+                    visitor.accept(row.getKey(), tile);
+                } catch (Throwable failure) { context.report().error(ID, row.getKey(), failure); }
+            }
+        } catch (Throwable failure) { context.report().error(ID, id, failure); }
+    }
+
+    static ResourceLocation tabId(String label, int index) {
+        String[] parts = label.split("[:.]", 2);
+        String ns = parts.length == 2 ? parts[0].toLowerCase(Locale.ROOT) : index < 12 ? "minecraft" : "forge";
+        if (!ns.matches("[a-z0-9_.-]+")) ns = "forge";
+        String key = parts[parts.length - 1].replaceAll("([a-z])([A-Z])", "$1_$2");
+        return new ResourceLocation(ns, ClassicStacks.path(key));
+    }
+
+    static void exportCreativeTabs(ExportContext context) throws Exception {
+        Map<String,JsonObject> output = new TreeMap<>();
+        for (CreativeTabs tab : CreativeTabs.CREATIVE_TAB_ARRAY) {
+            if (tab == null) continue;
+            try {
+                ResourceLocation id = tabId(tab.getTabLabel(), tab.getIndex());
+                if (output.containsKey(id.toString())) id = new ResourceLocation(id.getNamespace(), id.getPath() + "_" + tab.getIndex());
+                boolean selected = context.matches(id);
+                NonNullList<ItemStack> stacks = NonNullList.create();
+                if (tab != CreativeTabs.HOTBAR && tab != CreativeTabs.INVENTORY) tab.displayAllRelevantItems(stacks);
+                Map<String,JsonObject> unique = new LinkedHashMap<>();
+                for (ItemStack stack : stacks) {
+                    if (stack.isEmpty() || !selected && !context.matches(stack.getItem().getRegistryName())) continue;
+                    JsonObject row = context.stackJson(stack);
+                    unique.putIfAbsent(row.toString(), row);
+                }
+                if (!selected && unique.isEmpty()) continue;
+                JsonObject row = base(id);
+                row.addProperty("selected_namespace", selected);
+                row.addProperty("inclusion_reason", selected ? "target_tab" : "contains_target_items");
+                row.addProperty("translation_key", tab.getTranslationKey());
+                row.add("names", context.names(tab.getTranslationKey()));
+                row.add("icon", context.stackJson(tab.getIcon()));
+                JsonArray items = new JsonArray();
+                unique.values().forEach(items::add);
+                row.add("items", items);
+                row.addProperty("item_count", items.size());
+                output.put(id.toString(), row);
+            } catch (Throwable failure) { context.report().error(ID, "creative_tab", failure); }
+        }
         JsonArray tabs = new JsonArray();
-        BuiltInRegistries.CREATIVE_MODE_TAB.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .forEach(entry -> {
-                ResourceLocation id = entry.getKey().location();
-                CreativeModeTab tab = entry.getValue();
-                boolean selectedTab = context.matches(id);
-                List<ItemStack> visibleItems = new ArrayList<>();
-                for (ItemStack stack : tab.getDisplayItems()) {
-                    ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-                    if (itemId != null && (selectedTab || context.matches(itemId))) {
-                        visibleItems.add(stack);
-                    }
-                }
-                if (!selectedTab && visibleItems.isEmpty()) {
-                    return;
-                }
-                JsonObject json = baseId(id);
-                json.addProperty("selected_namespace", selectedTab);
-                json.addProperty("inclusion_reason", selectedTab ? "target_tab" : "contains_target_items");
-                json.add("names", context.componentNames(tab.getDisplayName()));
-                json.add("icon", ExportContext.stackJson(tab.getIconItem()));
-                JsonArray items = stableStacks(visibleItems);
-                json.addProperty("item_count", items.size());
-                json.add("items", items);
-                tabs.add(json);
-            });
-        JsonObject root = registryRoot("creative_tabs", tabs);
+        output.values().forEach(tabs::add);
+        JsonObject root = registry("creative_tabs", tabs);
         root.addProperty("membership_scope", "display_items");
         context.writeJson("registries/creative_tabs.json", root);
         context.report().addCount(ID, "creative_tabs", tabs.size());
     }
 
-    private static void exportBlockEntitiesAndMachines(ExportContext context) throws Exception {
-        Map<BlockEntityType<?>, MachineEntry> associations = new LinkedHashMap<>();
-        BuiltInRegistries.BLOCK.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .forEach(entry -> {
-                Block block = entry.getValue();
-                if (!(block instanceof EntityBlock entityBlock)) {
-                    return;
-                }
-                BlockEntity blockEntity = null;
-                try {
-                    blockEntity = entityBlock.newBlockEntity(BlockPos.ZERO, block.defaultBlockState());
-                    if (blockEntity == null) {
-                        return;
-                    }
-                    BlockEntityType<?> type = blockEntity.getType();
-                    MachineEntry machine = associations.computeIfAbsent(type, ignored -> new MachineEntry());
-                    MachineBlock machineBlock = new MachineBlock(entry.getKey().location());
-                    if (blockEntity instanceof MenuProvider provider) {
-                        machineBlock.menuProvider = true;
-                        machineBlock.menuNames = context.componentNames(provider.getDisplayName());
-                    }
-                    machine.blocks.add(machineBlock);
-                } catch (Throwable throwable) {
-                    context.report().error(ID, "block_entity:" + entry.getKey().location(), throwable);
-                }
-            });
-
-        JsonArray types = new JsonArray();
-        JsonArray machines = new JsonArray();
-        BuiltInRegistries.BLOCK_ENTITY_TYPE.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .forEach(entry -> {
-                ResourceLocation typeId = entry.getKey().location();
-                MachineEntry machine = associations.getOrDefault(entry.getValue(), new MachineEntry());
-                boolean selectedType = context.matches(typeId);
-                boolean containsSelectedBlock = machine.blocks.stream().anyMatch(block -> context.matches(block.id));
-                if (!selectedType && !containsSelectedBlock) {
-                    return;
-                }
-                JsonObject typeJson = baseId(typeId);
-                typeJson.addProperty("selected_namespace", selectedType);
-                typeJson.addProperty("inclusion_reason", selectedType ? "target_type" : "used_by_target_block");
-                JsonArray blockIds = new JsonArray();
-                machine.blocks.stream()
-                    .map(block -> block.id)
-                    .filter(id -> selectedType || context.matches(id))
-                    .distinct()
-                    .forEach(id -> blockIds.add(id.toString()));
-                typeJson.addProperty("block_count", blockIds.size());
-                typeJson.add("blocks", blockIds);
-                types.add(typeJson);
-
-                JsonObject machineJson = baseId(typeId);
-                JsonArray blocks = new JsonArray();
-                for (MachineBlock block : machine.blocks) {
-                    if (!selectedType && !context.matches(block.id)) {
-                        continue;
-                    }
-                    JsonObject blockJson = baseId(block.id);
-                    Block registeredBlock = BuiltInRegistries.BLOCK.get(block.id);
-                    if (registeredBlock != null) {
-                        blockJson.add("names", context.names(registeredBlock.getDescriptionId()));
-                        if (registeredBlock.asItem() != Items.AIR) {
-                            blockJson.addProperty("item", BuiltInRegistries.ITEM.getKey(registeredBlock.asItem()).toString());
-                        }
-                    }
-                    blockJson.addProperty("menu_provider", block.menuProvider);
-                    if (block.menuNames != null) {
-                        blockJson.add("menu_names", block.menuNames);
-                    }
-                    blocks.add(blockJson);
-                }
-                machineJson.addProperty("block_count", blocks.size());
-                machineJson.add("blocks", blocks);
-                machineJson.addProperty("recipe_type_relation_source", "jei_category_catalysts");
-                machines.add(machineJson);
-            });
-
-        context.writeJson("registries/block_entity_types.json", registryRoot("block_entity_types", types));
-        JsonObject machineRoot = new JsonObject();
-        machineRoot.addProperty("schema_version", "mcmods-machines/v1");
-        machineRoot.addProperty("count", machines.size());
-        machineRoot.addProperty("recipe_type_relations", "recipes/jei/categories.json#categories[].catalysts");
-        machineRoot.add("machines", machines);
-        context.writeJson("registries/machines.json", machineRoot);
-        context.report().addCount(ID, "block_entity_types", types.size());
-        context.report().addCount(ID, "machines", machines.size());
+    static JsonObject base(ResourceLocation id) {
+        JsonObject row = new JsonObject();
+        row.addProperty("id", id.toString());
+        row.addProperty("namespace", id.getNamespace());
+        row.addProperty("path", id.getPath());
+        return row;
     }
 
-    private static void exportMenuTypes(ExportContext context) throws Exception {
-        JsonArray menus = new JsonArray();
-        BuiltInRegistries.MENU.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .filter(entry -> context.matches(entry.getKey().location()))
-            .forEach(entry -> menus.add(baseId(entry.getKey().location())));
-        JsonObject root = registryRoot("menu_types", menus);
-        root.addProperty("association_status", "registry_only");
-        root.addProperty("association_note", "Runtime menu constructors do not expose a stable block or machine relation; use machines.json and JEI catalysts.");
-        context.writeJson("registries/menu_types.json", root);
-        context.report().addCount(ID, "menu_types", menus.size());
-    }
-
-    private static JsonArray stableStacks(List<ItemStack> stacks) {
-        Map<String, JsonObject> unique = new LinkedHashMap<>();
-        for (ItemStack stack : stacks) {
-            JsonObject json = ExportContext.stackJson(stack);
-            String key = json.toString();
-            unique.putIfAbsent(key, json);
-        }
-        JsonArray result = new JsonArray();
-        unique.values().forEach(result::add);
-        return result;
-    }
-
-    private static JsonObject registryRoot(String registry, JsonArray entries) {
+    static JsonObject registry(String name, JsonArray rows) {
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-registry/v1");
-        root.addProperty("registry", registry);
-        root.addProperty("count", entries.size());
-        root.add("entries", entries);
+        root.addProperty("registry", name);
+        root.addProperty("count", rows.size());
+        root.add("entries", rows);
         return root;
-    }
-
-    private static JsonObject baseId(ResourceLocation id) {
-        JsonObject json = new JsonObject();
-        json.addProperty("id", id.toString());
-        json.addProperty("namespace", id.getNamespace());
-        json.addProperty("path", id.getPath());
-        return json;
-    }
-
-    private static final class MachineEntry {
-        private final List<MachineBlock> blocks = new ArrayList<>();
-    }
-
-    private static final class MachineBlock {
-        private final ResourceLocation id;
-        private boolean menuProvider;
-        private JsonObject menuNames;
-
-        private MachineBlock(ResourceLocation id) {
-            this.id = id;
-        }
     }
 }

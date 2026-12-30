@@ -5,116 +5,156 @@ import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.locale.Language;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.client.resources.*;
+import net.minecraft.util.ResourceLocation;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.Locale;
+import java.util.regex.*;
+import java.util.zip.ZipFile;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
+/** Index active packs once. Only read the requested language on each export step. */
 public final class LanguageStage implements ExportStage {
     public static final String ID = "languages";
-    private static final Pattern LANGUAGE_FILE = Pattern.compile("^lang/([a-z0-9_-]+)\\.json$");
-
-    private final Map<String, List<LanguageSource>> sources = new HashMap<>();
+    private static final Pattern FILE = Pattern.compile("^assets/([^/]+)/lang/([A-Za-z0-9_-]+)\\.lang$");
+    private static final Pattern NUMERIC = Pattern.compile("%(\\d+\\$)?[\\d.]*[df]");
+    private final Map<String,List<IResourcePack>> domains = new LinkedHashMap<>();
     private final JsonArray languageIndex = new JsonArray();
     private int nextLocale;
+    private IResourceManager manager;
 
-    @Override
-    public String id() {
-        return ID;
-    }
+    @Override public String id() { return ID; }
 
-    @Override
-    public void start(ExportContext context) {
-        prepare(context, context.minecraft().getResourceManager());
-    }
-
-    void prepare(ExportContext context, ResourceManager resources) {
-        TreeSet<String> discovered = new TreeSet<>();
-        resources.listResources("lang", id -> context.matches(id) && LANGUAGE_FILE.matcher(id.getPath()).matches())
-            .keySet().forEach(id -> {
-                Matcher matcher = LANGUAGE_FILE.matcher(id.getPath());
-                if (matcher.matches()) {
-                    discovered.add(matcher.group(1));
-                }
-            });
-        context.includeLanguages(discovered);
-
-        Map<String, String> localesByPath = new HashMap<>();
-        context.languages().forEach(locale -> localesByPath.put("lang/" + locale + ".json", locale));
-        resources.listResourceStacks("lang", id -> localesByPath.containsKey(id.getPath())).forEach((id, stack) -> {
-            String locale = localesByPath.get(id.getPath());
-            sources.computeIfAbsent(locale, ignored -> new ArrayList<>())
-                .add(new LanguageSource(id, context.matches(id), stack));
-        });
-        // Dependencies first, then the selected namespaces. Each resource stack
-        // already follows the resource manager's low-to-high pack priority.
-        Comparator<LanguageSource> order = Comparator.comparing(LanguageSource::target).thenComparing(LanguageSource::id);
-        sources.values().forEach(group -> group.sort(order));
-    }
-
-    @Override
-    public StageResult step(ExportContext context) throws IOException {
-        if (nextLocale < context.languages().size()) {
-            String locale = context.languages().get(nextLocale++);
-            List<LanguageSource> group = sources.getOrDefault(locale, List.of());
-            exportLocale(context, locale, group);
-            sources.remove(locale);
-            return StageResult.MORE_WORK;
+    static Map<String,String> parse(InputStream stream) throws IOException {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        Map<String,String> result = new LinkedHashMap<>();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (line.startsWith("\ufeff")) line = line.substring(1);
+            if (line.startsWith("#") || line.isEmpty()) continue;
+            int split = line.indexOf('=');
+            if (split <= 0) continue;
+            String value = NUMERIC.matcher(line.substring(split + 1)).replaceAll("%$1s");
+            result.put(line.substring(0, split), value);
         }
-        JsonObject languages = new JsonObject();
-        languages.addProperty("schema_version", "mcmods-languages/v1");
-        languages.addProperty("count", languageIndex.size());
-        languages.add("languages", languageIndex);
-        context.writeJson("translations/languages.json", languages);
-        return StageResult.DONE;
+        return result;
     }
 
-    private void exportLocale(ExportContext context, String locale, List<LanguageSource> group) throws IOException {
-        Map<String, String> localizationTranslations = new LinkedHashMap<>();
-        Map<String, String> exportedTranslations = new LinkedHashMap<>();
-        for (LanguageSource source : group) {
-            for (Resource resource : source.stack()) {
-                Map<String, String> resourceValues = new LinkedHashMap<>();
-                try (InputStream input = resource.open()) {
-                    Language.loadFromJson(input, resourceValues::put);
-                    localizationTranslations.putAll(resourceValues);
-                    if (source.target()) {
-                        exportedTranslations.putAll(resourceValues);
+    static String normalize(String locale) {
+        return locale.replace('-', '_').toLowerCase(Locale.ROOT);
+    }
+
+    static List<String> paths(String locale) {
+        String[] parts = locale.split("_", 2);
+        String lower = "lang/" + locale + ".lang";
+        if (parts.length == 1) return Collections.singletonList(lower);
+        return Arrays.asList("lang/" + parts[0] + "_" + parts[1].toUpperCase(Locale.ROOT) + ".lang", lower);
+    }
+
+    @Override public void start(ExportContext context) {
+        Set<String> locales = new TreeSet<>();
+        context.minecraft().getLanguageManager().getLanguages().forEach(l -> locales.add(normalize(l.getLanguageCode())));
+        prepare(context, context.minecraft().getResourceManager(), locales);
+    }
+
+    void prepare(ExportContext context, IResourceManager manager, Set<String> locales) {
+        this.manager = manager;
+        Set<File> indexed = new HashSet<>();
+        List<String> names = new ArrayList<>(manager.getResourceDomains());
+        names.sort(Comparator.comparing((String name) -> context.config().matchesNamespace(name)).thenComparing(name -> name));
+        Map<String,FallbackResourceManager> stacks = ClassicAccess.field(manager, "domainResourceManagers", "field_110548_a");
+        for (String name : names) {
+            List<IResourcePack> packs = stacks == null ? null :
+                ClassicAccess.field(stacks.get(name), "resourcePacks", "field_110540_a");
+            domains.put(name, packs);
+            if (packs == null || !context.config().matchesNamespace(name)) continue;
+            for (IResourcePack pack : packs) {
+                File file = ClassicAccess.field(pack, "resourcePackFile", "field_110597_b");
+                if (file == null || !indexed.add(file)) continue;
+                try {
+                    if (file.isDirectory()) {
+                        for (String ns : pack.getResourceDomains()) {
+                            File[] files = new File(file, "assets/" + ns + "/lang").listFiles();
+                            if (files != null) for (File f : files) discover(context, locales, "assets/" + ns + "/lang/" + f.getName());
+                        }
+                    } else if (file.isFile()) {
+                        try (ZipFile zip = new ZipFile(file)) {
+                            zip.stream().forEach(e -> discover(context, locales, e.getName()));
+                        }
                     }
-                } catch (Exception exception) {
-                    context.report().error(ID, source.id(), exception);
-                }
+                } catch (IOException failure) { context.report().error(ID, "locale_discovery", failure); }
             }
         }
-        context.translations().put(locale, localizationTranslations);
-
-        JsonObject output = new JsonObject();
-        output.addProperty("schema_version", "mcmods-language/v1");
-        output.addProperty("locale", locale);
-        JsonObject values = new JsonObject();
-        exportedTranslations.forEach(values::addProperty);
-        output.add("translations", values);
-        output.addProperty("translation_count", exportedTranslations.size());
-        context.writeJson("translations/" + locale + ".json", output);
-        context.report().addCount(ID, "locales", 1);
-        context.report().addCount(ID, "translations", exportedTranslations.size());
-        JsonObject languageEntry = new JsonObject();
-        languageEntry.addProperty("locale", locale);
-        languageEntry.addProperty("translation_count", exportedTranslations.size());
-        languageIndex.add(languageEntry);
+        context.includeLanguages(locales);
     }
 
-    private record LanguageSource(ResourceLocation id, boolean target, List<Resource> stack) { }
+    private static void discover(ExportContext context, Set<String> locales, String path) {
+        Matcher match = FILE.matcher(path);
+        if (match.matches() && context.config().matchesNamespace(match.group(1))) locales.add(normalize(match.group(2)));
+    }
+
+    // ResourceLocation lowercases its path. Old packs may use en_US even in case-sensitive ZIPs.
+    static ResourceLocation location(String ns, String originalPath) {
+        return new ResourceLocation(ns, originalPath) {
+            @Override public String getPath() { return originalPath; }
+        };
+    }
+
+    @Override public StageResult step(ExportContext context) throws IOException {
+        if (nextLocale < context.languages().size()) {
+            String locale = context.languages().get(nextLocale++);
+            Map<String,String> all = new LinkedHashMap<>(), selected = new TreeMap<>();
+            for (Map.Entry<String,List<IResourcePack>> domain : domains.entrySet()) {
+                String ns = domain.getKey();
+                Map<String,String> merged = new LinkedHashMap<>();
+                // Keep casing inside the pack loop. A high-priority mixed-case file beats a lowercase base file.
+                if (domain.getValue() != null) {
+                    for (IResourcePack pack : domain.getValue()) {
+                        for (String path : paths(locale)) {
+                            ResourceLocation id = location(ns, path);
+                            try {
+                                if (pack.resourceExists(id)) {
+                                    try (InputStream stream = pack.getInputStream(id)) { merged.putAll(parse(stream)); }
+                                }
+                            } catch (Throwable failure) { context.report().error(ID, id, failure); }
+                        }
+                    }
+                } else {
+                    for (String path : paths(locale)) {
+                        ResourceLocation id = location(ns, path);
+                        try {
+                            for (IResource resource : manager.getAllResources(id)) {
+                                try (IResource close = resource) { merged.putAll(parse(close.getInputStream())); }
+                            }
+                        } catch (FileNotFoundException missing) {
+                            // Most mods ship only a small subset of the client's locales.
+                        } catch (Throwable failure) { context.report().error(ID, id, failure); }
+                    }
+                }
+                all.putAll(merged);
+                if (context.config().matchesNamespace(ns)) selected.putAll(merged);
+            }
+            context.translations().put(locale, all);
+            JsonObject output = new JsonObject(), values = new JsonObject(), summary = new JsonObject();
+            selected.forEach(values::addProperty);
+            output.addProperty("schema_version", "mcmods-language/v1");
+            output.addProperty("locale", locale);
+            output.add("translations", values);
+            output.addProperty("translation_count", values.size());
+            context.writeJson("translations/" + locale + ".json", output);
+            summary.addProperty("locale", locale);
+            summary.addProperty("translation_count", values.size());
+            languageIndex.add(summary);
+            context.report().addCount(ID, "translations", values.size());
+            context.report().addCount(ID, "locales", 1);
+            return StageResult.MORE_WORK;
+        }
+        JsonObject index = new JsonObject();
+        index.addProperty("schema_version", "mcmods-languages/v1");
+        index.addProperty("count", languageIndex.size());
+        index.add("languages", languageIndex);
+        context.writeJson("translations/languages.json", index);
+        return StageResult.DONE;
+    }
 }

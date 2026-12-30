@@ -7,61 +7,40 @@ import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.stream.JsonWriter;
-import dev.architectury.platform.Mod;
-import dev.architectury.platform.Platform;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.effect.MobEffect;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.AgeableMob;
-import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.MobCategory;
-import net.minecraft.world.entity.TamableAnimal;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
-import net.minecraft.world.entity.animal.Animal;
-import net.minecraft.world.entity.animal.WaterAnimal;
-import net.minecraft.world.entity.monster.Enemy;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.item.SpawnEggItem;
-import net.minecraft.world.item.TooltipFlag;
-import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.Property;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.FluidState;
-
+import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.client.util.ITooltipFlag;
+import net.minecraft.entity.*;
+import net.minecraft.entity.monster.IMob;
+import net.minecraft.entity.passive.EntityAnimal;
+import net.minecraft.entity.ai.attributes.IAttributeInstance;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Items;
+import net.minecraft.inventory.EntityEquipmentSlot;
+import net.minecraft.item.*;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fml.common.Loader;
+import net.minecraftforge.fml.common.ModContainer;
+import net.minecraftforge.fml.common.ModMetadata;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import net.minecraftforge.fml.common.registry.EntityEntry;
+import net.minecraftforge.fluids.Fluid;
+import net.minecraftforge.fluids.FluidRegistry;
+import org.lwjgl.input.Keyboard;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.function.BiFunction;
+import java.util.*;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 public final class RegistryDataStage implements ExportStage {
     public static final String ID = "registry_data";
@@ -75,27 +54,128 @@ public final class RegistryDataStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        // All access to game objects stays on the client thread. Reuse the full item
-        // order for spawn eggs and breeding items even in a namespace-limited export.
-        var items = sortedEntries(BuiltInRegistries.ITEM);
-        registries.add(registryDump(context, "items", () -> items, (id, item) -> itemJson(context, id, item)));
-        registries.add(registryDump(context, "blocks", () -> sortedEntries(BuiltInRegistries.BLOCK),
-            (id, block) -> blockJson(context, id, block)));
-        registries.add(new RegistryDump<>("entity_types", () -> entityEntries(context, items),
-            entity -> entityJson(context, entity.id(), entity.type(), entity.spawnEggs(), items)));
-        registries.add(registryDump(context, "mob_effects", () -> sortedEntries(BuiltInRegistries.MOB_EFFECT),
-            (id, effect) -> effectJson(context, id, effect)));
-        registries.add(registryDump(context, "enchantments", () -> sortedEntries(BuiltInRegistries.ENCHANTMENT),
-            (id, enchantment) -> enchantmentJson(context, id, enchantment)));
-        registries.add(registryDump(context, "fluids", () -> sortedEntries(BuiltInRegistries.FLUID),
-            (id, fluid) -> fluidJson(context, id, fluid)));
-        registries.add(new RegistryDump<>(KEY_MAPPINGS,
-            () -> List.of(context.minecraft().options.keyMappings).stream()
-                .sorted(Comparator.comparing(KeyMapping::getName)).toList(),
-            mapping -> keyMappingJson(context, mapping)));
-        registries.add(new RegistryDump<>("mods",
-            () -> Platform.getMods().stream().sorted(Comparator.comparing(Mod::getModId)).toList(),
-            mod -> modJson(context, mod)));
+        add(context, "items", () -> itemRows(context, false), row -> itemJson(context, row.getKey(), row.getValue()));
+        add(context, "blocks", () -> itemRows(context, true), row -> blockJson(context, row.getKey(), row.getValue()));
+        add(context, "entity_types", () -> selected(context, ForgeRegistries.ENTITIES.getKeys()), id ->
+            entityJson(context, id, ForgeRegistries.ENTITIES.getValue(id)));
+        add(context, "mob_effects", () -> selected(context, ForgeRegistries.POTIONS.getKeys()), id -> {
+            net.minecraft.potion.Potion effect = ForgeRegistries.POTIONS.getValue(id);
+            JsonObject json = baseNamed(context, id, effect.getName());
+            json.addProperty("category", effect.isBadEffect() ? "harmful" : effect.isBeneficial() ? "beneficial" : "neutral");
+            json.addProperty("beneficial", effect.isBeneficial());
+            json.addProperty("instant", effect.isInstant());
+            json.addProperty("color_rgb", effect.getLiquidColor());
+            JsonArray modifiers = new JsonArray();
+            effect.getAttributeModifierMap().forEach((key, modifier) -> {
+                JsonObject value = RegistryPropertyExtractor.attribute(key.getName(), modifier);
+                value.addProperty("uuid", modifier.getID().toString());
+                value.addProperty("base_amount", modifier.getAmount());
+                value.addProperty("amount_at_amplifier_0", effect.getAttributeModifierAmount(0, modifier));
+                value.addProperty("amount_at_amplifier_1", effect.getAttributeModifierAmount(1, modifier));
+                modifiers.add(value);
+            });
+            json.add("effect_attribute_modifiers", modifiers);
+            return json;
+        });
+        add(context, "enchantments", () -> selected(context, ForgeRegistries.ENCHANTMENTS.getKeys()), id -> {
+            net.minecraft.enchantment.Enchantment e = ForgeRegistries.ENCHANTMENTS.getValue(id);
+            JsonObject json = baseNamed(context, id, e.getName());
+            if (e.type != null) json.addProperty("category", e.type.name().toLowerCase(Locale.ROOT));
+            json.addProperty("rarity", e.getRarity().name().toLowerCase(Locale.ROOT));
+            json.addProperty("rarity_weight", e.getRarity().getWeight());
+            json.addProperty("min_level", e.getMinLevel());
+            json.addProperty("max_level", e.getMaxLevel());
+            json.addProperty("treasure_only", e.isTreasureEnchantment());
+            json.addProperty("curse", e.isCurse());
+            return json;
+        });
+        add(context, "fluids", () -> new ArrayList<>(new TreeMap<>(FluidRegistry.getRegisteredFluids()).values()), fluid -> {
+            ResourceLocation id = ClassicStacks.fluidId(fluid);
+            if (!context.matches(id)) return null;
+            JsonObject json = baseNamed(context, id, fluidKey(context, fluid));
+            json.addProperty("ingredient_kind", "fluid");
+            json.addProperty("source", true);
+            json.addProperty("amount", Fluid.BUCKET_VOLUME);
+            json.addProperty("density", fluid.getDensity());
+            json.addProperty("temperature", fluid.getTemperature());
+            json.addProperty("viscosity", fluid.getViscosity());
+            json.addProperty("gaseous", fluid.isGaseous());
+            if (fluid.getBlock() != null) json.addProperty("block", fluid.getBlock().getRegistryName().toString());
+            return json;
+        });
+        add(context, KEY_MAPPINGS, () -> Arrays.stream(context.minecraft().gameSettings.keyBindings)
+            .sorted(Comparator.comparing(KeyBinding::getKeyDescription)).collect(Collectors.toList()), mapping -> {
+            String key = mapping.getKeyDescription(), category = mapping.getKeyCategory();
+            if (!isRelevantKeyMapping(context, key, category) && !context.config().namespaces().contains("minecraft")) return null;
+            JsonObject row = new JsonObject();
+            row.addProperty("id", key);
+            row.addProperty("translation_key", key);
+            row.add("names", context.names(key));
+            row.addProperty("category_translation_key", category);
+            row.add("category_names", context.names(category));
+            row.addProperty("default_key", keyName(mapping.getKeyCodeDefault()));
+            row.addProperty("bound_key", keyName(mapping.getKeyCode()));
+            row.addProperty("is_default", mapping.getKeyCode() == mapping.getKeyCodeDefault());
+            row.addProperty("is_unbound", mapping.getKeyCode() == 0);
+            return row;
+        });
+        add(context, "mods", () -> new ArrayList<>(new TreeMap<>(Loader.instance().getIndexedModList()).values()), mod -> {
+            if (!context.config().matchesNamespace(mod.getModId())) return null;
+            JsonObject row = new JsonObject();
+            row.addProperty("id", mod.getModId());
+            row.addProperty("name", mod.getName());
+            row.addProperty("version", mod.getVersion());
+            ModMetadata meta = mod.getMetadata();
+            if (meta != null) {
+                row.addProperty("description", meta.description);
+                row.addProperty("homepage", meta.url);
+                row.addProperty("logo", meta.logoFile);
+                JsonArray authors = new JsonArray();
+                if (meta.authorList != null) meta.authorList.forEach(authors::add);
+                row.add("authors", authors);
+            }
+            return row;
+        });
+    }
+
+    static String fluidKey(ExportContext context, Fluid fluid) {
+        String key = fluid.getUnlocalizedName();
+        if (context.names(key).size() > 0) return key;
+        if (fluid.getBlock() != null) {
+            String blockKey = fluid.getBlock().getTranslationKey() + ".name";
+            if (context.names(blockKey).size() > 0) return blockKey;
+        }
+        return key;
+    }
+
+    private static String keyName(int code) {
+        return code < 0 ? "mouse." + (code + 101) : code < Keyboard.KEYBOARD_SIZE ? String.valueOf(Keyboard.getKeyName(code)) : Integer.toString(code);
+    }
+
+    private <T> void add(ExportContext context, String name, Supplier<List<T>> source, Function<T,JsonObject> row) {
+        registries.add(new RegistryDump<>(name, source, value -> {
+            try { return row.apply(value); }
+            catch (Throwable failure) { context.report().error(ID, name, failure); return null; }
+        }));
+    }
+
+    static List<ResourceLocation> selected(ExportContext context, Collection<ResourceLocation> keys) {
+        return keys.stream().filter(context::matches).sorted(Comparator.comparing(ResourceLocation::toString)).collect(Collectors.toList());
+    }
+
+    static List<Map.Entry<ResourceLocation,ItemStack>> itemRows(ExportContext context, boolean blocks) {
+        Map<ResourceLocation,ItemStack> rows = new TreeMap<>(Comparator.comparing(ResourceLocation::toString));
+        for (ResourceLocation id : selected(context, blocks ? ForgeRegistries.BLOCKS.getKeys() : ForgeRegistries.ITEMS.getKeys())) {
+            try {
+                if (blocks) rows.putAll(context.stacks().blockVariants(id));
+                else {
+                    Item item = ForgeRegistries.ITEMS.getValue(id);
+                    if (item == null || item == Items.AIR) rows.put(id, ItemStack.EMPTY);
+                    else rows.putAll(context.stacks().variants(item));
+                }
+            } catch (Throwable failure) { context.report().error(ID, id, failure); }
+        }
+        return new ArrayList<>(rows.entrySet());
     }
 
     @Override
@@ -123,195 +203,125 @@ public final class RegistryDataStage implements ExportStage {
         }
     }
 
-    private static <T> List<Map.Entry<ResourceKey<T>, T>> sortedEntries(Registry<T> registry) {
-        return registry.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .toList();
-    }
-
-    private static <T> RegistryDump<Map.Entry<ResourceKey<T>, T>> registryDump(
-        ExportContext context,
-        String name,
-        Supplier<List<Map.Entry<ResourceKey<T>, T>>> entries,
-        BiFunction<ResourceLocation, T, JsonObject> extract
-    ) {
-        return new RegistryDump<>(name, entries, entry -> {
-            ResourceLocation id = entry.getKey().location();
-            return context.matches(id) ? extract.apply(id, entry.getValue()) : null;
-        });
-    }
-
-    private static JsonObject itemJson(ExportContext context, ResourceLocation id, Item item) {
-        ItemStack stack = item.getDefaultInstance();
-        JsonObject json = baseNamed(context, id, item.getDescriptionId());
-        json.addProperty("max_stack_size", item.getMaxStackSize());
-        json.addProperty("max_damage", item.getMaxDamage());
-        json.addProperty("edible", item.isEdible());
+    private static JsonObject itemJson(ExportContext context, ResourceLocation id, ItemStack stack) {
+        Item item = stack.getItem();
+        JsonObject json = baseNamed(context, id, item.getTranslationKey(stack) + ".name");
+        json.addProperty("registry_id", item.getRegistryName().toString());
+        json.addProperty("metadata", stack.getItemDamage());
+        json.addProperty("has_subtypes", item.getHasSubtypes());
+        json.addProperty("max_stack_size", Math.max(1, stack.getMaxStackSize()));
+        json.addProperty("max_damage", Math.max(0, stack.getMaxDamage()));
+        json.addProperty("edible", item instanceof ItemFood);
         json.addProperty("rarity", stack.getRarity().name().toLowerCase(Locale.ROOT));
-        try {
-            RegistryPropertyExtractor.addItemProperties(json, item, stack);
-        } catch (RuntimeException throwable) {
-            context.report().error(ID, id + ":properties", throwable);
-        }
-        addLocalizedTooltips(context, json, stack);
-        if (stack.hasTag()) {
-            json.addProperty("default_nbt_snbt", stack.getTag().toString());
-        }
-        Block block = Block.byItem(item);
-        ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(block);
-        if (blockId != null && block != net.minecraft.world.level.block.Blocks.AIR) {
-            json.addProperty("block", blockId.toString());
+        if (stack.hasTagCompound()) json.addProperty("default_nbt_snbt", stack.getTagCompound().toString());
+        Block block = Block.getBlockFromItem(item);
+        if (block != Blocks.AIR) json.addProperty("block", block.getRegistryName() +
+            id.getPath().substring(item.getRegistryName().getPath().length()));
+        try { RegistryPropertyExtractor.addItemProperties(json, item, stack); }
+        catch (Throwable failure) { context.report().error(ID, id, failure); }
+        if (!stack.isEmpty()) {
+            try {
+                String language = context.minecraft().gameSettings.language.toLowerCase(Locale.ROOT);
+                json.getAsJsonObject("names").addProperty(language, stack.getDisplayName());
+                JsonObject tooltips = new JsonObject();
+                JsonArray lines = new JsonArray();
+                stack.getTooltip(context.minecraft().player, ITooltipFlag.TooltipFlags.NORMAL).forEach(lines::add);
+                tooltips.add(language, lines);
+                json.add("tooltips", tooltips);
+                json.addProperty("tooltip_context", "default_stack_normal");
+            } catch (Throwable failure) { context.report().error(ID, id, failure); }
         }
         return json;
     }
 
-    private static JsonObject blockJson(ExportContext context, ResourceLocation id, Block block) {
-        BlockState state = block.defaultBlockState();
-        JsonObject json = baseNamed(context, id, block.getDescriptionId());
-        json.addProperty("air", state.isAir());
-        json.addProperty("can_occlude", state.canOcclude());
-        json.addProperty("render_shape", state.getRenderShape().name().toLowerCase(Locale.ROOT));
-        json.addProperty("has_block_entity", block instanceof EntityBlock);
-        try {
-            RegistryPropertyExtractor.addBlockProperties(json, block, state);
-        } catch (RuntimeException throwable) {
-            context.report().error(ID, id + ":properties", throwable);
+    private static JsonObject blockJson(ExportContext context, ResourceLocation id, ItemStack stack) {
+        ResourceLocation base = new ResourceLocation(id.getNamespace(), id.getPath().split("/__meta/", 2)[0]);
+        Block block = ForgeRegistries.BLOCKS.getValue(base);
+        IBlockState state = block.getDefaultState();
+        JsonObject json = baseNamed(context, id, (stack.isEmpty() ? block.getTranslationKey() : stack.getTranslationKey()) + ".name");
+        json.addProperty("registry_id", base.toString());
+        if (!stack.isEmpty()) {
+            json.addProperty("metadata", stack.getItemDamage());
+            json.addProperty("item", context.stacks().id(stack).toString());
+            try { state = block.getStateFromMeta(stack.getMetadata()); }
+            catch (Throwable failure) { context.report().error(ID, id, failure); }
+            json.add("block_tags", TagStage.tags(stack));
         }
-        Item item = block.asItem();
-        if (item != Items.AIR) {
-            json.addProperty("item", BuiltInRegistries.ITEM.getKey(item).toString());
-        }
-        JsonObject properties = new JsonObject();
-        JsonObject defaultState = new JsonObject();
-        for (Property<?> property : block.getStateDefinition().getProperties()) {
-            JsonArray values = new JsonArray();
-            property.getPossibleValues().forEach(value -> values.add(String.valueOf(value)));
-            properties.add(property.getName(), values);
-            defaultState.addProperty(property.getName(), stateValue(state, property));
+        json.addProperty("air", block == Blocks.AIR);
+        json.addProperty("has_block_entity", block.hasTileEntity(state));
+        json.addProperty("can_occlude", state.isOpaqueCube());
+        json.addProperty("render_shape", state.getRenderType().name().toLowerCase(Locale.ROOT));
+        JsonObject properties = new JsonObject(), defaults = new JsonObject();
+        for (net.minecraft.block.properties.IProperty<?> property : state.getPropertyKeys()) {
+            JsonArray possible = new JsonArray();
+            property.getAllowedValues().forEach(value -> possible.add(String.valueOf(value)));
+            properties.add(property.getName(), possible);
+            defaults.addProperty(property.getName(), String.valueOf(state.getValue(property)));
         }
         json.add("state_properties", properties);
-        json.add("default_state", defaultState);
+        json.add("default_state", defaults);
+        try { RegistryPropertyExtractor.addBlockProperties(context, json, block, state); }
+        catch (Throwable failure) { context.report().error(ID, id, failure); }
         return json;
     }
 
-    private static JsonObject entityJson(
-        ExportContext context,
-        ResourceLocation id,
-        EntityType<?> type,
-        List<ResourceLocation> spawnEggs,
-        List<Map.Entry<ResourceKey<Item>, Item>> items
-    ) {
-        JsonObject json = baseNamed(context, id, type.getDescriptionId());
-        json.addProperty("category", type.getCategory().getName());
-        json.addProperty("width", type.getWidth());
-        json.addProperty("height", type.getHeight());
-        json.addProperty("can_summon", type.canSummon());
-        json.addProperty("can_serialize", type.canSerialize());
-        json.addProperty("fire_immune", type.fireImmune());
-        json.addProperty("client_tracking_range", type.clientTrackingRange());
-        json.addProperty("update_interval", type.updateInterval());
+    private static JsonObject entityJson(ExportContext context, ResourceLocation id, EntityEntry type) {
+        JsonObject json = baseNamed(context, id, "entity." + type.getName() + ".name");
         JsonArray eggs = new JsonArray();
-        spawnEggs.forEach(egg -> eggs.add(egg.toString()));
+        if (type.getEgg() != null) {
+            ItemStack egg = new ItemStack(Items.SPAWN_EGG);
+            ItemMonsterPlacer.applyEntityIdToItemStack(egg, id);
+            eggs.add(context.stacks().id(egg).toString());
+        }
         json.add("spawn_eggs", eggs);
         json.addProperty("spawn_egg_count", eggs.size());
-        addEntityRuntimeProperties(context, id, type, json, items);
-        return json;
-    }
-
-    private static JsonObject effectJson(ExportContext context, ResourceLocation id, MobEffect effect) {
-        JsonObject json = baseNamed(context, id, effect.getDescriptionId());
-        json.addProperty("category", effect.getCategory().name().toLowerCase(Locale.ROOT));
-        json.addProperty("color_rgb", effect.getColor());
-        json.addProperty("instant", effect.isInstantenous());
-        json.addProperty("beneficial", effect.isBeneficial());
-        JsonArray modifiers = new JsonArray();
-        effect.getAttributeModifiers().entrySet().stream()
-            .sorted(Comparator.comparing(attributeEntry -> String.valueOf(BuiltInRegistries.ATTRIBUTE.getKey(attributeEntry.getKey()))))
-            .forEach(attributeEntry -> {
-                AttributeModifier modifier = attributeEntry.getValue();
-                JsonObject modifierJson = new JsonObject();
-                ResourceLocation attributeId = BuiltInRegistries.ATTRIBUTE.getKey(attributeEntry.getKey());
-                modifierJson.addProperty("attribute", attributeId == null ? "unregistered:unknown" : attributeId.toString());
-                modifierJson.addProperty("uuid", modifier.getId().toString());
-                modifierJson.addProperty("operation", modifier.getOperation().name().toLowerCase(Locale.ROOT));
-                modifierJson.addProperty("base_amount", modifier.getAmount());
-                modifierJson.addProperty("amount_at_amplifier_0", effect.getAttributeModifierValue(0, modifier));
-                modifierJson.addProperty("amount_at_amplifier_1", effect.getAttributeModifierValue(1, modifier));
-                modifiers.add(modifierJson);
-            });
-        json.add("effect_attribute_modifiers", modifiers);
-        return json;
-    }
-
-    private static JsonObject enchantmentJson(ExportContext context, ResourceLocation id, Enchantment enchantment) {
-        JsonObject json = baseNamed(context, id, enchantment.getDescriptionId());
-        json.addProperty("category", enchantment.category.name().toLowerCase(Locale.ROOT));
-        json.addProperty("rarity", enchantment.getRarity().name().toLowerCase(Locale.ROOT));
-        json.addProperty("rarity_weight", enchantment.getRarity().getWeight());
-        json.addProperty("min_level", enchantment.getMinLevel());
-        json.addProperty("max_level", enchantment.getMaxLevel());
-        json.addProperty("treasure_only", enchantment.isTreasureOnly());
-        json.addProperty("curse", enchantment.isCurse());
-        json.addProperty("tradeable", enchantment.isTradeable());
-        json.addProperty("discoverable", enchantment.isDiscoverable());
-        return json;
-    }
-
-    private static JsonObject fluidJson(ExportContext context, ResourceLocation id, Fluid fluid) {
-        FluidState state = fluid.defaultFluidState();
-        if (!state.isSource()) {
-            return null;
+        try {
+            Entity entity = type.newInstance(context.minecraft().world);
+            json.addProperty("width", entity.width);
+            json.addProperty("height", entity.height);
+            json.addProperty("eye_height", entity.getEyeHeight());
+            json.addProperty("fire_immune", entity.isImmuneToFire());
+            json.addProperty("living", entity instanceof EntityLivingBase);
+            json.addProperty("mob", entity instanceof EntityLiving);
+            json.addProperty("hostile", entity instanceof IMob);
+            json.addProperty("animal", entity instanceof EntityAnimal);
+            json.addProperty("ageable", entity instanceof EntityAgeable);
+            if (entity instanceof EntityLivingBase) {
+                EntityLivingBase living = (EntityLivingBase) entity;
+                json.addProperty("max_health", living.getMaxHealth());
+                json.addProperty("armor_value", living.getTotalArmorValue());
+                JsonArray attributes = new JsonArray(), equipment = new JsonArray();
+                for (IAttributeInstance attribute : living.getAttributeMap().getAllAttributes()) {
+                    JsonObject value = new JsonObject();
+                    value.addProperty("attribute", RegistryPropertyExtractor.attributeId(attribute.getAttribute().getName()));
+                    value.addProperty("base_value", attribute.getBaseValue());
+                    value.addProperty("default_value", attribute.getAttributeValue());
+                    attributes.add(value);
+                }
+                json.add("default_attributes", attributes);
+                for (EntityEquipmentSlot slot : EntityEquipmentSlot.values()) {
+                    ItemStack worn = living.getItemStackFromSlot(slot);
+                    if (worn.isEmpty()) continue;
+                    JsonObject equipmentRow = context.stackJson(worn);
+                    equipmentRow.addProperty("slot", slot.getName());
+                    equipment.add(equipmentRow);
+                }
+                json.add("default_equipment", equipment);
+                ResourceLocation table = ClassicAccess.call(living, "getLootTable", "func_184647_J", null, null);
+                if (table != null) json.addProperty("default_loot_table", table.toString());
+            }
+            if (entity instanceof EntityAnimal) {
+                JsonArray foods = new JsonArray();
+                for (Item item : ForgeRegistries.ITEMS) {
+                    if (((EntityAnimal) entity).isBreedingItem(new ItemStack(item))) foods.add(item.getRegistryName().toString());
+                }
+                json.add("breeding_items", foods);
+            }
+            json.addProperty("runtime_properties_available", true);
+        } catch (Throwable failure) {
+            json.addProperty("runtime_properties_available", false);
+            context.report().error(ID, id, failure);
         }
-        Item bucket = fluid.getBucket();
-        String translationKey = firstTranslationKey(context, id);
-        JsonObject json = baseNamed(context, id, translationKey);
-        json.addProperty("ingredient_kind", "fluid");
-        json.addProperty("source", state.isSource());
-        json.addProperty("amount", state.getAmount());
-        if (bucket != Items.AIR) {
-            json.addProperty("bucket", BuiltInRegistries.ITEM.getKey(bucket).toString());
-        }
-        return json;
-    }
-
-    private static JsonObject keyMappingJson(ExportContext context, KeyMapping mapping) {
-        if (!isRelevantKeyMapping(context, mapping.getName(), mapping.getCategory())) {
-            return null;
-        }
-        JsonObject json = new JsonObject();
-        json.addProperty("id", mapping.getName());
-        json.addProperty("translation_key", mapping.getName());
-        json.add("names", context.names(mapping.getName()));
-        json.addProperty("category_translation_key", mapping.getCategory());
-        json.add("category_names", context.names(mapping.getCategory()));
-        json.addProperty("default_key", mapping.getDefaultKey().getName());
-        json.addProperty("bound_key", mapping.saveString());
-        json.addProperty("is_default", mapping.isDefault());
-        json.addProperty("is_unbound", mapping.isUnbound());
-        return json;
-    }
-
-    private static JsonObject modJson(ExportContext context, Mod mod) {
-        if (!context.config().matchesNamespace(mod.getModId())) {
-            return null;
-        }
-        JsonObject json = new JsonObject();
-        json.addProperty("id", mod.getModId());
-        json.addProperty("name", mod.getName());
-        json.addProperty("version", mod.getVersion());
-        json.addProperty("description", mod.getDescription());
-        JsonArray authors = new JsonArray();
-        mod.getAuthors().forEach(authors::add);
-        json.add("authors", authors);
-        JsonArray licenses = new JsonArray();
-        if (mod.getLicense() != null) {
-            mod.getLicense().forEach(licenses::add);
-        }
-        json.add("licenses", licenses);
-        mod.getHomepage().ifPresent(value -> json.addProperty("homepage", value));
-        mod.getSources().ifPresent(value -> json.addProperty("sources", value));
-        mod.getIssueTracker().ifPresent(value -> json.addProperty("issues", value));
-        mod.getLogoFile(256).ifPresent(value -> json.addProperty("logo", value));
         return json;
     }
 
@@ -323,130 +333,6 @@ public final class RegistryDataStage implements ExportStage {
         json.addProperty("translation_key", translationKey);
         json.add("names", context.names(translationKey));
         return json;
-    }
-
-    private static void addLocalizedTooltips(ExportContext context, JsonObject json, ItemStack stack) {
-        try {
-            List<Component> lines = stack.getTooltipLines(context.minecraft().player, TooltipFlag.NORMAL);
-            JsonObject localized = new JsonObject();
-            for (String language : context.languages()) {
-                JsonArray values = new JsonArray();
-                for (Component line : lines) {
-                    values.add(context.localize(line, language));
-                }
-                localized.add(language, values);
-            }
-            json.add("tooltips", localized);
-            json.addProperty("tooltip_context", "default_stack_normal");
-        } catch (Throwable throwable) {
-            context.report().error(ID, stack.getDescriptionId() + ":tooltips", throwable);
-        }
-    }
-
-    private static List<EntityEntry> entityEntries(ExportContext context, List<Map.Entry<ResourceKey<Item>, Item>> items) {
-        Map<EntityType<?>, List<ResourceLocation>> spawnEggs = new LinkedHashMap<>();
-        for (var entry : items) {
-            if (entry.getValue() instanceof SpawnEggItem egg) {
-                spawnEggs.computeIfAbsent(egg.getType(null), ignored -> new ArrayList<>()).add(entry.getKey().location());
-            }
-        }
-        return sortedEntries(BuiltInRegistries.ENTITY_TYPE).stream()
-            .filter(entry -> context.matches(entry.getKey().location()))
-            .map(entry -> new EntityEntry(entry.getKey().location(), entry.getValue(),
-                spawnEggs.getOrDefault(entry.getValue(), List.of())))
-            .toList();
-    }
-
-    private static void addEntityRuntimeProperties(
-        ExportContext context,
-        ResourceLocation id,
-        EntityType<?> type,
-        JsonObject json,
-        List<Map.Entry<ResourceKey<Item>, Item>> items
-    ) {
-        if (context.minecraft().level == null) {
-            json.addProperty("runtime_properties_available", false);
-            return;
-        }
-        Entity entity = null;
-        try {
-            entity = type.create(context.minecraft().level);
-            if (entity == null) {
-                json.addProperty("runtime_properties_available", false);
-                return;
-            }
-            json.addProperty("runtime_properties_available", true);
-            json.addProperty("eye_height", entity.getEyeHeight());
-            json.addProperty("max_air_supply", entity.getMaxAirSupply());
-            json.addProperty("living", entity instanceof LivingEntity);
-            json.addProperty("mob", entity instanceof Mob);
-            json.addProperty("animal", entity instanceof Animal);
-            json.addProperty("ageable", entity instanceof AgeableMob);
-            json.addProperty("tamable", entity instanceof TamableAnimal);
-            json.addProperty("hostile", entity instanceof Enemy || type.getCategory() == MobCategory.MONSTER);
-            json.addProperty("water_animal", entity instanceof WaterAnimal);
-            if (entity instanceof Animal animal) {
-                JsonArray breedingItems = new JsonArray();
-                items.stream()
-                    .filter(itemEntry -> {
-                        try {
-                            return animal.isFood(itemEntry.getValue().getDefaultInstance());
-                        } catch (Throwable failure) {
-                            ExportReport.rethrowFatal(failure);
-                            return false;
-                        }
-                    })
-                    .forEach(itemEntry -> breedingItems.add(itemEntry.getKey().location().toString()));
-                json.add("breeding_items", breedingItems);
-            }
-            if (entity instanceof LivingEntity living) {
-                json.addProperty("mob_type", mobTypeName(living));
-                json.addProperty("max_health", living.getMaxHealth());
-                json.addProperty("armor_value", living.getArmorValue());
-                json.addProperty("default_loot_table", living.getLootTable().toString());
-                JsonArray attributes = new JsonArray();
-                BuiltInRegistries.ATTRIBUTE.entrySet().stream()
-                    .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-                    .forEach(entry -> {
-                        AttributeInstance instance = living.getAttribute(entry.getValue());
-                        if (instance == null) {
-                            return;
-                        }
-                        JsonObject attribute = new JsonObject();
-                        attribute.addProperty("attribute", entry.getKey().location().toString());
-                        attribute.addProperty("base_value", instance.getBaseValue());
-                        attribute.addProperty("default_value", instance.getValue());
-                        attributes.add(attribute);
-                    });
-                json.add("default_attributes", attributes);
-                JsonArray equipment = new JsonArray();
-                for (EquipmentSlot slot : EquipmentSlot.values()) {
-                    ItemStack stack = living.getItemBySlot(slot);
-                    if (stack.isEmpty()) {
-                        continue;
-                    }
-                    JsonObject equipped = ExportContext.stackJson(stack);
-                    equipped.addProperty("slot", slot.getName());
-                    equipment.add(equipped);
-                }
-                json.add("default_equipment", equipment);
-            }
-        } catch (Throwable throwable) {
-            json.addProperty("runtime_properties_available", false);
-            context.report().error(ID, id + ":runtime_properties", throwable);
-        } finally {
-            if (entity != null) {
-                entity.discard();
-            }
-        }
-    }
-
-    private static String mobTypeName(LivingEntity living) {
-        if (living.getMobType() == net.minecraft.world.entity.MobType.UNDEAD) return "undead";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.ARTHROPOD) return "arthropod";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.ILLAGER) return "illager";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.WATER) return "water";
-        return "undefined";
     }
 
     static boolean keyTranslationMatchesNamespaces(String translationKey, Iterable<String> namespaces) {
@@ -464,27 +350,10 @@ public final class RegistryDataStage implements ExportStage {
 
     private static boolean isRelevantKeyMapping(ExportContext context, String name, String category) {
         if (context.config().namespaces().isEmpty()) {
-            return !keyTranslationMatchesNamespaces(name, List.of("mcmods_exporter"));
+            return !keyTranslationMatchesNamespaces(name, ImmutableList.of("mcmods_exporter"));
         }
         return keyTranslationMatchesNamespaces(name, context.config().namespaces())
             || keyTranslationMatchesNamespaces(category, context.config().namespaces());
-    }
-
-    private static String firstTranslationKey(ExportContext context, ResourceLocation id) {
-        List<String> candidates = List.of(
-            "fluid." + id.getNamespace() + "." + id.getPath().replace('/', '.'),
-            "block." + id.getNamespace() + "." + id.getPath().replace('/', '.')
-        );
-        for (String candidate : candidates) {
-            if (context.names(candidate).size() > 0) {
-                return candidate;
-            }
-        }
-        return candidates.get(0);
-    }
-
-    private static <T extends Comparable<T>> String stateValue(BlockState state, Property<T> property) {
-        return property.getName(state.getValue(property));
     }
 
     private static boolean writeRegistry(ExportContext context, RegistryDump<?> registry) throws IOException {
@@ -497,8 +366,6 @@ public final class RegistryDataStage implements ExportStage {
         }
         return false;
     }
-
-    private record EntityEntry(ResourceLocation id, EntityType<?> type, List<ResourceLocation> spawnEggs) { }
 
     static final class RegistryDump<T> {
         private final String name;

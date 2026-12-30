@@ -4,11 +4,11 @@ import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
-import dev.architectury.platform.Platform;
+import net.minecraftforge.fml.common.Loader;
+import net.minecraftforge.fml.common.registry.ForgeRegistries;
+import net.minecraft.util.text.TextComponentString;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.LoadingOverlay;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
+import net.minecraft.util.text.ITextComponent;
 
 import java.util.Set;
 import java.util.TreeSet;
@@ -29,7 +29,7 @@ public final class ExportBootstrap {
         if (automaticStarted || !ExportConfig.autoEnabled()) {
             return;
         }
-        if (minecraft.level == null || minecraft.getConnection() == null || minecraft.getOverlay() instanceof LoadingOverlay) {
+        if (minecraft.world == null || minecraft.getConnection() == null) {
             ticksUntilAttempt = READY_TICKS;
             retryDelay = READY_TICKS;
             return;
@@ -42,7 +42,7 @@ public final class ExportBootstrap {
             return;
         }
         try {
-            ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDirectory.toPath(), true, null, null);
+            ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDir.toPath(), true, null, null);
             if (config.moduleEnabled("jei") && McModsJeiPlugin.runtime() == null) {
                 return;
             }
@@ -56,30 +56,30 @@ public final class ExportBootstrap {
         }
     }
 
-    public static boolean startManual(String namespace, ExportProfile profile, Consumer<Component> notifier) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null) {
-            notifier.accept(Component.literal("[mcmods_exporter] 请先进入一个世界，确保配方、进度和动态标签已同步。"));
+    public static boolean startManual(String namespace, ExportProfile profile, Consumer<ITextComponent> notifier) {
+        Minecraft minecraft = Minecraft.getMinecraft();
+        if (minecraft.world == null) {
+            notifier.accept(new TextComponentString("[mcmods_exporter] 请先进入一个世界，确保配方、进度和动态标签已同步。"));
             return false;
         }
-        ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDirectory.toPath(), false, namespace, profile);
+        ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDir.toPath(), false, namespace, profile);
         return ExportCoordinator.get().request(minecraft, config, notifier);
     }
 
     public static Set<String> availableNamespaces() {
-        TreeSet<String> result = new TreeSet<>(Platform.getModIds());
-        BuiltInRegistries.ITEM.keySet().forEach(id -> result.add(id.getNamespace()));
-        BuiltInRegistries.BLOCK.keySet().forEach(id -> result.add(id.getNamespace()));
-        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> result.add(id.getNamespace()));
+        TreeSet<String> result = new TreeSet<>(Loader.instance().getIndexedModList().keySet());
+        ForgeRegistries.ITEMS.getKeys().forEach(id -> result.add(id.getNamespace()));
+        ForgeRegistries.BLOCKS.getKeys().forEach(id -> result.add(id.getNamespace()));
+        ForgeRegistries.ENTITIES.getKeys().forEach(id -> result.add(id.getNamespace()));
         result.remove(McModsExporter.MOD_ID);
         return result;
     }
 
-    private static Consumer<Component> automaticNotifier(Minecraft minecraft) {
+    private static Consumer<ITextComponent> automaticNotifier(Minecraft minecraft) {
         return component -> {
-            McModsExporter.LOGGER.info(component.getString());
+            McModsExporter.LOGGER.info(component.getUnformattedText());
             if (minecraft.player != null) {
-                minecraft.player.sendSystemMessage(component);
+                minecraft.player.sendMessage(component);
             }
         };
     }

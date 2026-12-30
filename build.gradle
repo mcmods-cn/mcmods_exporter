@@ -1,54 +1,86 @@
-plugins {
-    id "architectury-plugin" version "3.4.164"
-    id "dev.architectury.loom" version "1.7.435" apply false
-}
-
-architectury {
-    minecraft = rootProject.minecraft_version
-}
-
-subprojects {
-    apply plugin: "dev.architectury.loom"
-
-    loom {
-        silentMojangMappingsLicense()
-    }
-
-    dependencies {
-        minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
-        mappings loom.officialMojangMappings()
-    }
-}
-
-allprojects {
-    apply plugin: "java"
-    apply plugin: "architectury-plugin"
-    apply plugin: "maven-publish"
-
-    base {
-        archivesName = rootProject.archives_base_name
-    }
-
-    version = rootProject.mod_version
-    group = rootProject.maven_group
-
+buildscript {
     repositories {
-        exclusiveContent {
-            forRepository {
-                maven { url "https://maven.architectury.dev/" }
-            }
-            filter { includeGroup("dev.architectury") }
-        }
-        maven { url "https://maven.blamejared.com" }
         mavenCentral()
+        maven { url = 'https://maven.minecraftforge.net/' }
     }
+    dependencies { classpath 'net.minecraftforge.gradle:ForgeGradle:6.0.42' }
+}
 
-    tasks.withType(JavaCompile).configureEach {
-        options.encoding = "UTF-8"
-        options.release = 17
+apply plugin: 'java'
+apply plugin: 'net.minecraftforge.gradle'
+
+group = maven_group
+version = mod_version
+base.archivesName = "${archives_base_name}-forge-${minecraft_version}"
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(8)
+minecraft {
+    mappings channel: 'stable', version: '39-1.12'
+    runs {
+        client {
+            workingDirectory project.file('run')
+            mods { mcmods_exporter { source sourceSets.main } }
+        }
     }
+}
 
-    java {
-        withSourcesJar()
+repositories {
+    maven {
+        url = 'https://maven.blamejared.com/'
+        content { includeVersion 'mezz.jei', 'jei_1.12.2', jei_version }
+    }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${forge_version}"
+    implementation fg.deobf("mezz.jei:jei_1.12.2:${jei_version}")
+    testImplementation platform('org.junit:junit-bom:5.10.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['common/src/main/java', 'forge/src/main/java']
+        resources.srcDirs = ['common/src/main/resources', 'forge/src/main/resources']
+    }
+    test {
+        java.srcDirs = ['common/src/test/java', 'forge/src/test/java']
+        resources.srcDirs = ['common/src/test/resources', 'forge/src/test/resources']
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+test {
+    useJUnitPlatform()
+    def sample = layout.buildDirectory.dir('contract-sample')
+    outputs.dir(sample)
+    systemProperty 'classic.contract.output', sample.get().asFile.absolutePath
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('mcmod.info') { expand version: project.version }
+}
+jar { finalizedBy 'reobfJar' }
+
+// Optional integration check for workstations with an OpenGL pbuffer driver.
+tasks.register('framebufferProbe', JavaExec) {
+    dependsOn testClasses
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'cn.mcmod.wiki.exporter.stage.ClassicFramebufferProbe'
+    workingDir layout.buildDirectory.dir('gl-probe').get().asFile
+    if (project.hasProperty('classicClient')) args 'client'
+    doFirst {
+        def natives = new File(workingDir, 'natives')
+        workingDir.mkdirs()
+        copy {
+            from classpath.files.findAll { it.name.contains('-natives-') }.collect { zipTree(it) }
+            into natives
+            exclude 'META-INF/**'
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        }
+        systemProperty 'org.lwjgl.librarypath', natives.absolutePath
     }
 }

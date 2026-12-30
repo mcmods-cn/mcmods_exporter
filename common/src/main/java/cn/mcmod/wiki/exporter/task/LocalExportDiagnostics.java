@@ -1,6 +1,8 @@
 package cn.mcmod.wiki.exporter.task;
 
 import cn.mcmod.wiki.exporter.McModsExporter;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonObject;
 
 import java.io.BufferedWriter;
@@ -8,6 +10,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.nio.channels.Channels;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,9 +22,9 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /** Writes sampled stacks to a user-only file outside the exported directory. */
@@ -53,9 +56,9 @@ final class LocalExportDiagnostics {
                     throw new IOException("Diagnostic directory is inside the export");
                 }
                 Path path = directory.resolve("mcmods-export-" + UUID.randomUUID() + ".log");
-                var channel = Files.newByteChannel(path, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                SeekableByteChannel channel = Files.newByteChannel(path, ImmutableSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
                     privatePermissions(directory));
-                output = new BufferedWriter(Channels.newWriter(channel, StandardCharsets.UTF_8));
+                output = new BufferedWriter(Channels.newWriter(channel, StandardCharsets.UTF_8.name()));
                 McModsExporter.LOGGER.warn("Export {} has private diagnostics in logs/{}", job, path.getFileName());
             }
             JsonObject header = new JsonObject();
@@ -103,7 +106,7 @@ final class LocalExportDiagnostics {
             return PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
         }
         if (Files.getFileAttributeView(directory, AclFileAttributeView.class) != null) {
-            var user = directory.getFileSystem().getUserPrincipalLookupService()
+            UserPrincipal user = directory.getFileSystem().getUserPrincipalLookupService()
                 .lookupPrincipalByName(System.getProperty("user.name"));
             AclEntry entry = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(user)
                 .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build();
@@ -115,7 +118,7 @@ final class LocalExportDiagnostics {
 
                 @Override
                 public List<AclEntry> value() {
-                    return List.of(entry);
+                    return ImmutableList.of(entry);
                 }
             };
         }

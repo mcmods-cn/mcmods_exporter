@@ -1,6 +1,8 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -12,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,17 +26,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RegistryDataStageTest {
     @Test
     void keyMappingOwnershipUsesWholeTranslationKeySegments() {
-        assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.mekanism.mode", List.of("mekanism")));
-        assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.categories.create", List.of("create")));
-        assertFalse(RegistryDataStage.keyTranslationMatchesNamespaces("key.some_create_addon.mode", List.of("create")));
-        assertFalse(RegistryDataStage.keyTranslationMatchesNamespaces("key.minecraft.jump", List.of("mekanism")));
+        assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.mekanism.mode", ImmutableList.of("mekanism")));
+        assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.categories.create", ImmutableList.of("create")));
+        assertFalse(RegistryDataStage.keyTranslationMatchesNamespaces("key.some_create_addon.mode", ImmutableList.of("create")));
+        assertFalse(RegistryDataStage.keyTranslationMatchesNamespaces("key.minecraft.jump", ImmutableList.of("mekanism")));
     }
 
     @Test
     void registryCaptureYieldsBetweenObjectsInSourceOrder() {
         List<String> visited = new ArrayList<>();
-        var dump = new RegistryDataStage.RegistryDump<>("items",
-            () -> List.of("minecraft:acacia_boat", "other:boat", "minecraft:oak_boat"), id -> {
+        RegistryDataStage.RegistryDump<String> dump = new RegistryDataStage.RegistryDump<>("items",
+            () -> ImmutableList.of("minecraft:acacia_boat", "other:boat", "minecraft:oak_boat"), id -> {
                 visited.add(id);
                 if (id.startsWith("other:")) {
                     return null;
@@ -45,11 +49,11 @@ class RegistryDataStageTest {
         assertTrue(dump.captureNext());
         assertTrue(visited.isEmpty());
         assertTrue(dump.captureNext());
-        assertEquals(List.of("minecraft:acacia_boat"), visited);
+        assertEquals(ImmutableList.of("minecraft:acacia_boat"), visited);
         assertTrue(dump.captureNext());
-        assertEquals(List.of("minecraft:acacia_boat", "other:boat"), visited);
+        assertEquals(ImmutableList.of("minecraft:acacia_boat", "other:boat"), visited);
         assertTrue(dump.captureNext());
-        assertEquals(List.of("minecraft:acacia_boat", "other:boat", "minecraft:oak_boat"), visited);
+        assertEquals(ImmutableList.of("minecraft:acacia_boat", "other:boat", "minecraft:oak_boat"), visited);
         assertFalse(dump.captureNext());
     }
 
@@ -62,7 +66,7 @@ class RegistryDataStageTest {
         first.addProperty("description", "冰\n<&\"\u2028\u2029");
         JsonObject last = new JsonObject();
         last.addProperty("id", "minecraft:oak_boat");
-        var dump = captured(List.of(first, new JsonObject(), last));
+        RegistryDataStage.RegistryDump<JsonObject> dump = captured(ImmutableList.of(first, new JsonObject(), last));
 
         JsonArray entries = new JsonArray();
         entries.add(first);
@@ -84,30 +88,30 @@ class RegistryDataStageTest {
         assertFalse(Files.exists(target));
         assertFalse(dump.writeNext(root), "close and publish");
         assertArrayEquals(Files.readAllBytes(expected), Files.readAllBytes(target));
-        try (var files = Files.list(target.getParent())) {
-            assertEquals(List.of(target), files.toList());
+        try (Stream<Path> files = Files.list(target.getParent())) {
+            assertEquals(ImmutableList.of(target), files.collect(Collectors.toList()));
         }
     }
 
     @Test
     void discardingDuringWritePreservesPublishedFileAndRemovesTemporary(@TempDir Path root) throws IOException {
         Path directory = Files.createDirectory(root.resolve("registries"));
-        Path target = Files.writeString(directory.resolve("items.json"), "previous export");
+        Path target = TestFiles.writeString(directory.resolve("items.json"), "previous export");
         JsonObject row = new JsonObject();
         row.addProperty("id", "minecraft:oak_boat");
-        var dump = captured(List.of(row));
+        RegistryDataStage.RegistryDump<JsonObject> dump = captured(ImmutableList.of(row));
 
         assertTrue(dump.writeNext(root));
         assertTrue(dump.writeNext(root));
-        try (var files = Files.list(directory)) {
+        try (Stream<Path> files = Files.list(directory)) {
             assertEquals(2, files.count());
         }
-        assertEquals("previous export", Files.readString(target));
+        assertEquals("previous export", TestFiles.readString(target));
         dump.discard();
         dump.discard();
-        assertEquals("previous export", Files.readString(target));
-        try (var files = Files.list(directory)) {
-            assertEquals(List.of(target), files.toList());
+        assertEquals("previous export", TestFiles.readString(target));
+        try (Stream<Path> files = Files.list(directory)) {
+            assertEquals(ImmutableList.of(target), files.collect(Collectors.toList()));
         }
     }
 
@@ -115,20 +119,20 @@ class RegistryDataStageTest {
     void failedPublicationLetsStageDiscardItsTemporaryWithoutTouchingTarget(@TempDir Path root) throws IOException {
         Path directory = Files.createDirectory(root.resolve("registries"));
         Path target = Files.createDirectory(directory.resolve("items.json"));
-        Path original = Files.writeString(target.resolve("original"), "preserve me");
-        var dump = captured(List.of());
+        Path original = TestFiles.writeString(target.resolve("original"), "preserve me");
+        RegistryDataStage.RegistryDump<JsonObject> dump = captured(ImmutableList.of());
 
         assertTrue(dump.writeNext(root));
         assertThrows(IOException.class, () -> dump.writeNext(root));
         dump.discard();
-        assertEquals("preserve me", Files.readString(original));
-        try (var files = Files.list(directory)) {
-            assertEquals(List.of(target), files.toList());
+        assertEquals("preserve me", TestFiles.readString(original));
+        try (Stream<Path> files = Files.list(directory)) {
+            assertEquals(ImmutableList.of(target), files.collect(Collectors.toList()));
         }
     }
 
     private static RegistryDataStage.RegistryDump<JsonObject> captured(List<JsonObject> rows) {
-        var dump = new RegistryDataStage.RegistryDump<>("items", () -> rows, row -> row.size() == 0 ? null : row);
+        RegistryDataStage.RegistryDump<JsonObject> dump = new RegistryDataStage.RegistryDump<>("items", () -> rows, row -> row.size() == 0 ? null : row);
         while (dump.captureNext()) {
             // Match the production capture sequence before any output step.
         }

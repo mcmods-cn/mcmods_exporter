@@ -3,7 +3,8 @@ package cn.mcmod.wiki.exporter.task;
 import cn.mcmod.wiki.exporter.McModsExporter;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentString;
 
 import java.nio.file.Path;
 import java.util.function.Consumer;
@@ -25,19 +26,19 @@ public final class ExportCoordinator {
         return activeJob != null && !activeJob.isFinished();
     }
 
-    public boolean request(Minecraft minecraft, ExportConfig config, Consumer<Component> notifier) {
+    public boolean request(Minecraft minecraft, ExportConfig config, Consumer<ITextComponent> notifier) {
         if (isBusy()) {
-            notifier.accept(Component.literal("[mcmods_exporter] 已有导出任务运行中: " + activeJob.status()));
+            notifier.accept(new TextComponentString("[mcmods_exporter] 已有导出任务运行中: " + activeJob.status()));
             return false;
         }
         try {
             activeJob = new ExportJob(minecraft, config, notifier);
             lastOutput = activeJob.output();
-            notifier.accept(Component.literal("[mcmods_exporter] 任务已创建: " + lastOutput.toAbsolutePath()));
+            notifier.accept(new TextComponentString("[mcmods_exporter] 任务已创建: " + lastOutput.toAbsolutePath()));
             return true;
         } catch (Exception exception) {
             McModsExporter.LOGGER.warn("Could not create export job ({})", exception.getClass().getSimpleName());
-            notifier.accept(Component.literal("[mcmods_exporter] 无法创建任务。请检查输出目录和本地游戏日志。"));
+            notifier.accept(new TextComponentString("[mcmods_exporter] 无法创建任务。请检查输出目录和本地游戏日志。"));
             return false;
         }
     }

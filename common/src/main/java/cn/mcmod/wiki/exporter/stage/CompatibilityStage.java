@@ -5,7 +5,7 @@ import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.architectury.platform.Platform;
+import cn.mcmod.wiki.exporter.task.ExportPipeline;
 
 /** Emits an importer-readable declaration instead of silently omitting data. */
 public final class CompatibilityStage extends OnceStage {
@@ -19,20 +19,27 @@ public final class CompatibilityStage extends OnceStage {
     @Override
     protected void run(ExportContext context) throws Exception {
         JsonArray capabilities = new JsonArray();
-        capabilities.add(capability("registries", "available", "built_in_registry"));
+        capabilities.add(capability("registries", "available", "forge_registry_and_sub_items"));
         capabilities.add(capability("languages", "available", "effective_client_resources"));
-        capabilities.add(capability("tags", context.minecraft().level == null ? "degraded" : "available", "runtime_registry_access"));
-        capabilities.add(capability("worldgen", context.minecraft().getSingleplayerServer() == null ? "degraded" : "available", "server_data_or_installed_mod_fallback"));
-        capabilities.add(capability("advancements", context.minecraft().getConnection() == null && context.minecraft().getSingleplayerServer() == null ? "unavailable" : "available", "client_sync_or_integrated_server"));
-        capabilities.add(capability("entity_runtime_properties", context.minecraft().level == null ? "unavailable" : "available", "temporary_default_entity"));
-        capabilities.add(capability("block_entity_uv_models", "available", "runtime_renderer_and_model_layers"));
-        capabilities.add(capability("biome_entity_spawns", context.minecraft().level == null ? "unavailable" : "available", "runtime_biome_registry"));
-        capabilities.add(capability("jei_layouts", jeiRuntimeAvailable() ? "available" : "unavailable", "required_jei_runtime"));
+        capabilities.add(capability("tags", context.minecraft().world == null ? "degraded" : "available", "forge_ore_dictionary_and_fluid_registry"));
+        capabilities.add(capability("worldgen", "degraded", "biomes_dimensions_structure_starts_and_loot"));
+        capabilities.add(capability("advancements", context.minecraft().getConnection() == null && context.minecraft().getIntegratedServer() == null ? "unavailable" : "available", "client_sync_or_integrated_server"));
+        capabilities.add(capability("entity_runtime_properties", context.minecraft().world == null ? "unavailable" : "available", "temporary_default_entity"));
+        capabilities.add(capability("block_entity_uv_models", "degraded", "static_tesr_model_boxes"));
+        capabilities.add(capability("biome_entity_spawns", context.minecraft().world == null ? "unavailable" : "available", "runtime_biome_registry"));
+        capabilities.add(capability("jei_layouts", ExportPipeline.jeiAvailable() ? "available" : "unavailable", "required_jei_runtime"));
 
+        capabilities.add(capability("jei_recipe_gui", ExportPipeline.jeiAvailable() ? "available" : "unavailable", "jei4_recipe_layout_capture"));
+        capabilities.add(capability("recipes", "available", "forge_recipes_and_furnace"));
+        capabilities.add(capability("entity_models", "degraded", "static_model_boxes"));
+        capabilities.add(capability("natural_generation", "unavailable", "no_configured_feature_registry"));
+        capabilities.add(capability("menu_types", "unavailable", "no_menu_registry"));
+        capabilities.add(capability("villager_trades", "degraded", "forge_career_sampling"));
+        capabilities.add(capability("loot_tables", context.minecraft().getIntegratedServer() == null ? "degraded" : "available", "loot_table_manager_or_installed_assets"));
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-capabilities/v1");
-        root.addProperty("minecraft_version", Platform.getMinecraftVersion());
-        root.addProperty("loader", Platform.isFabric() ? "fabric" : Platform.isForge() ? "forge" : "unknown");
+        root.addProperty("minecraft_version", net.minecraftforge.common.ForgeVersion.mcVersion);
+        root.addProperty("loader", "forge");
         root.addProperty("profile", context.config().profile().wireId());
         root.addProperty("format_contract", "mcmods-export/v1");
         root.addProperty("binary_compatibility", "exact_minecraft_version_build_required");
@@ -50,16 +57,4 @@ public final class CompatibilityStage extends OnceStage {
         return json;
     }
 
-    private static boolean jeiRuntimeAvailable() {
-        if (!Platform.isModLoaded("jei")) {
-            return false;
-        }
-        try {
-            Class<?> plugin = Class.forName("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin");
-            return plugin.getMethod("runtime").invoke(null) != null;
-        } catch (Throwable failure) {
-            ExportReport.rethrowFatal(failure);
-            return false;
-        }
-    }
 }

@@ -10,11 +10,14 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -36,7 +39,7 @@ public final class ExportArchives {
             .map(ExportArchives::safeFilePart)
             .distinct()
             .sorted()
-            .toList();
+            .collect(Collectors.toList());
         String joined = String.join("+", sorted);
         if (joined.length() <= 96) {
             return joined;
@@ -90,7 +93,7 @@ public final class ExportArchives {
                             return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
                         })
                         .sorted()
-                        .toList()) {
+                        .collect(Collectors.toList())) {
                         checkCancelled(cancelled);
                         if (ExportFiles.isUnfinishedWrite(file)) {
                             throw new IOException("Staging contains an unfinished export file");
@@ -133,7 +136,7 @@ public final class ExportArchives {
                 throw new IOException("Incomplete export archive");
             }
             CRC32 checksum = new CRC32();
-            var files = zip.entries();
+            Enumeration<? extends ZipEntry> files = zip.entries();
             while (files.hasMoreElements()) {
                 checkCancelled(cancelled);
                 ZipEntry file = files.nextElement();
@@ -159,7 +162,28 @@ public final class ExportArchives {
         }
     }
 
-    public record Destination(Path staging, Path archive) {
+    public static final class Destination {
+        private final Path staging;
+        private final Path archive;
+
+        public Destination(Path staging, Path archive) {
+            this.staging = staging;
+            this.archive = archive;
+        }
+
+        public Path staging() { return staging; }
+        public Path archive() { return archive; }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof Destination)) return false;
+            Destination other = (Destination) value;
+            return Objects.equals(staging, other.staging)
+                && Objects.equals(archive, other.archive);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(staging, archive);
+        }
     }
 
     public static final class PreparedArchive implements AutoCloseable {
@@ -192,7 +216,7 @@ public final class ExportArchives {
         }
         List<Path> paths;
         try (Stream<Path> walk = Files.walk(directory)) {
-            paths = walk.sorted(Comparator.reverseOrder()).toList();
+            paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
         }
         IOException failure = null;
         for (Path path : paths) {
@@ -213,6 +237,6 @@ public final class ExportArchives {
 
     private static String safeFilePart(String value) {
         String safe = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
-        return safe.isBlank() ? "mod" : safe;
+        return safe.trim().isEmpty() ? "mod" : safe;
     }
 }

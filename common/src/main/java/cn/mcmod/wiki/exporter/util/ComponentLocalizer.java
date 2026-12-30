@@ -1,10 +1,9 @@
 package cn.mcmod.wiki.exporter.util;
 
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.ComponentContents;
-import net.minecraft.network.chat.contents.KeybindContents;
-import net.minecraft.network.chat.contents.LiteralContents;
-import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraft.util.text.TextComponentKeybind;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextComponentTranslation;
 
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -16,33 +15,35 @@ public final class ComponentLocalizer {
     private ComponentLocalizer() {
     }
 
-    public static String localize(Component component, Map<String, String> translations) {
-        if (!(component.getContents() instanceof LiteralContents)
-            && !(component.getContents() instanceof KeybindContents)
-            && !(component.getContents() instanceof TranslatableContents)) {
-            return component.getString();
+    public static String localize(ITextComponent component, Map<String, String> translations) {
+        if (!(component instanceof TextComponentString)
+            && !(component instanceof TextComponentKeybind)
+            && !(component instanceof TextComponentTranslation)) {
+            return component.getUnformattedText();
         }
         StringBuilder output = new StringBuilder(localizeContents(component, translations));
-        for (Component sibling : component.getSiblings()) {
+        for (ITextComponent sibling : component.getSiblings()) {
             output.append(localize(sibling, translations));
         }
         return output.toString();
     }
 
-    private static String localizeContents(Component component, Map<String, String> translations) {
-        ComponentContents contents = component.getContents();
-        if (contents instanceof LiteralContents literal) {
-            return literal.text();
+    private static String localizeContents(ITextComponent component, Map<String, String> translations) {
+        if (component instanceof TextComponentString) {
+            TextComponentString literal = (TextComponentString) component;
+            return literal.getText();
         }
-        if (contents instanceof KeybindContents keybind) {
-            return translations.getOrDefault(keybind.getName(), keybind.getName());
+        if (component instanceof TextComponentKeybind) {
+            TextComponentKeybind keybind = (TextComponentKeybind) component;
+            return translations.getOrDefault(keybind.getKeybind(), keybind.getKeybind());
         }
-        if (contents instanceof TranslatableContents translatable) {
+        if (component instanceof TextComponentTranslation) {
+            TextComponentTranslation translatable = (TextComponentTranslation) component;
             String template = translations.get(translatable.getKey());
             if (template == null) {
-                template = translatable.getFallback() == null ? translatable.getKey() : translatable.getFallback();
+                template = translatable.getKey();
             }
-            return applyArguments(template, translatable.getArgs(), translations);
+            return applyArguments(template, translatable.getFormatArgs(), translations);
         }
         return "";
     }
@@ -75,7 +76,8 @@ public final class ComponentLocalizer {
             return "%" + (index + 1) + "$s";
         }
         Object argument = arguments[index];
-        if (argument instanceof Component component) {
+        if (argument instanceof ITextComponent) {
+            ITextComponent component = (ITextComponent) argument;
             return localize(component, translations);
         }
         return String.valueOf(argument);
