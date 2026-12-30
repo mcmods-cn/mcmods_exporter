@@ -1,8 +1,9 @@
 # Export contract validation
 
-The current build targets Minecraft 1.21.1 and Java 21. The reference builds
-use Fabric Loader 0.16.14 with Fabric API 0.116.9+1.21.1, or NeoForge 21.1.235.
-Both use Architectury 13.0.8 and JEI 19.21.0.247. Follow the separate porting
+The current build targets Minecraft 1.21.4 and Java 21. The reference builds
+use Fabric Loader 0.16.14 with Fabric API 0.119.4+1.21.4, or NeoForge 21.4.161.
+Both use Architectury 15.0.3. NeoForge requires JEI 20.0.0.4. [JEI dropped Fabric support for this release](https://www.curseforge.com/minecraft/mc-mods/jei/files/6557699).
+Fabric uses [REI 18.0.815](https://maven.shedaniel.me/me/shedaniel/RoughlyEnoughItems-fabric/18.0.815/) when installed. Follow the separate porting
 guide for other Minecraft versions and loaders. [Build versions](../gradle.properties) · [Porting guide](version-porting.md)
 
 | Document | Current producer | Current schema validation | Prior format |
@@ -14,7 +15,7 @@ guide for other Minecraft versions and loaders. [Build versions](../gradle.prope
 | Natural generation | `mcmods-natural-generation/v2` | v2 normalized entries, partial data, and string category identifiers | v1 categories are not interpreted as v2 entries |
 | Loot tables | `mcmods-loot-tables/v2` | v2 definitions, missing counters and recursive pools | v1 is not interpreted as complete v2 pools |
 
-Each exported advancement carries a `rewards` field. The 1.21.1 writer emits an object with experience, loot and recipes, even for empty rewards. The shared schema also accepts the 1.20.1 empty value `null`.
+Each exported advancement carries a `rewards` field. The 1.21.4 writer emits an object with experience, loot and recipes, even for empty rewards. The shared schema also accepts the 1.20.1 empty value `null`.
 
 ## Build and contract checks
 
@@ -26,6 +27,8 @@ and the legacy ordering diagnostics tests. [Wrapper configuration](../gradle/wra
 ./gradlew --no-daemon clean :common:test :fabric:build :neoforge:build
 python -m pip install -r tools/requirements-contracts.txt
 python tools/check_export_contracts.py
+./gradlew --no-daemon :common:verifyVanillaContracts
+python tools/check_export_contracts.py --vanilla-probe common/build/vanilla-contracts
 python -m unittest discover -s tools/audit/sys48-contract -p 'test_*.py'
 ```
 
@@ -64,8 +67,8 @@ separate results. Preserve earlier failures and environment errors when rerunnin
 ## Validated source and artifacts
 
 The following historical hashes, timings and client runs belong to the 1.20.1
-Fabric/Forge branch. They do not establish 1.21.1 runtime compatibility.
-On this branch the test suite uses JEI 19.21.0.247's real slot implementation
+Fabric/Forge branch. They do not establish 1.21.4 runtime compatibility.
+On this branch the test suite uses JEI 20.0.0.4's real slot implementation
 on the test classpath. The game supplies the JEI implementation in production.
 Keep the two release JARs separate even though their filenames are identical.
 
@@ -102,32 +105,22 @@ commits and review results when repeating this gate against an owned project.
 
 ## Producing a package from a checkout
 
-Use JDK 21 and a disposable singleplayer world with the mod whose namespace
-you intend to export. Both loaders require the JEI runtime. Common sources
-compile against its API. To start a development client, save the following as
-an external Gradle init script named `client-jei.gradle`. Set `loader` to the
-selected Gradle subproject.
+Use JDK 21 and a disposable singleplayer world. Install Architectury API 15.0.3 and
+the remapped JAR for the selected loader in a separate launcher profile. NeoForge
+requires JEI 20.0.0.4. Fabric requires Fabric API. For layout and ingredient export,
+install REI 18.0.815 and its dependencies on Fabric. The development client uses
+`:neoforge:runClient` or `:fabric:runClient` with the matching viewer and target mods
+in the subproject's `run/mods/`. Keep the exporter itself out of that development folder.
 
-```groovy
-def loader = 'fabric'
-gradle.beforeProject { project ->
-    if (project.path == ":${loader}") {
-        project.pluginManager.withPlugin('dev.architectury.loom') {
-            def versions = project.rootProject
-            project.dependencies.add('modLocalRuntime',
-                "mezz.jei:jei-${versions.minecraft_version}-${loader}:${versions.jei_version}")
-        }
-    }
-}
-```
-
-Run `./gradlew -I /path/to/client-jei.gradle :fabric:runClient`, or use
-`neoforge` in the script and `:neoforge:runClient` for NeoForge. Place the target mod
-in the selected subproject's `run/mods/`. Enter the world, wait for JEI, then
-run `/mcmods_export <modid> all`. Record the source commit, loader, JEI version,
-input mod hash, command, ZIP hash and manifest outcome. For an installed-JAR
-smoke test, load the remapped JAR, Architectury, JEI and the applicable Fabric
-API in a separate launcher profile.
+Enter the world, wait for the viewer and run `/mcmods_export <modid> all`.
+Record the source commit, loader, viewer version, input mod hash, command, ZIP hash
+and manifest outcome. Full-profile validation requires viewer output.
+In singleplayer, compare registered IDs with the server datapack after applying
+configured exclusions. Remote clients may receive only recipe book displays.
+Check the `recipes` and `jei_layouts` capabilities before assessing completeness.
+The vanilla probe runs against the mapped game's actual datapack and client resources
+in its own JVM. It covers registration, normalized recipes, component properties and
+resource dependencies. It supplies vanilla provenance locally and skips live rendering.
 
 The earlier 0.10.2 remapped JARs from `3ad1dd8` were installed in fresh
 Minecraft 1.20.1 profiles. Fabric Loader 0.16.14 and Forge 47.4.21 each identified
@@ -328,13 +321,13 @@ Full-frame P95 rose in this pair. Earlier matched runs recorded 209→273 ms, 19
 ### Checking JEI ingredient placement in game output
 
 Run `./gradlew --no-daemon :common:verifyJeiBackground` on a desktop with
-OpenGL 3.2. A hidden window compares two real JEI 19.21 slot draws against
+OpenGL 3.2. A hidden window compares two real JEI 20 slot draws against
 an empty control using a synthetic renderer and frame. The filled controls
 must differ by 256 and 928 pixels. After removing a category display override,
 both draws must match their controls exactly. This optional check uses the
 Mojmap NeoForge JEI implementation on the test classpath and needs no world.
 
-Run the 1.21.1 client with JEI 19.21 and a clean instance for each loader.
+Use clean 1.21.4 instances with JEI 20.0.0.4 on NeoForge and REI 18.0.815 on Fabric.
 Export vanilla crafting and a mod with a tank renderer. Compare the logical
 slot rectangles multiplied by the category image scale against the PNG.
 Check that the tank frame survives, its fluid disappears and the output stack
@@ -342,7 +335,7 @@ can be redrawn from the binding. Check catalysts, alternate ingredients,
 component variants, chance labels, and both template-only and excluded types.
 For custom layouts (Create, AE2, Farmer's Delight, Botania, or any installed
 equivalent), verify at least two recipes per category, including shared
-geometry and different drawn extras. Test Mekanism 10.7+ on NeoForge with a
+geometry and different drawn extras. Where a matching Mekanism build exists, test the optional bridge on NeoForge with a
 non-item chemical and validate its observed amount and ID. A category can
 draw directly outside the JEI slot API. Headless tests cannot establish pixel
 equivalence for third-party drawing, animation or every scroll position.

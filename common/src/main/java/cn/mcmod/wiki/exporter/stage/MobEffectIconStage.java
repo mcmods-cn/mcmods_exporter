@@ -50,7 +50,7 @@ public final class MobEffectIconStage implements ExportStage {
                     LOGICAL_ICON_SIZE,
                     LOGICAL_ICON_SIZE,
                     ExportPaths.idFile(context.root(), "icons/mob_effects", size, entry.id(), ".png"),
-                    graphics -> graphics.blit(0, 0, 0, LOGICAL_ICON_SIZE, LOGICAL_ICON_SIZE, sprite)
+                    graphics -> graphics.blitSprite(net.minecraft.client.renderer.RenderType::guiTextured, sprite, 0, 0, LOGICAL_ICON_SIZE, LOGICAL_ICON_SIZE)
                 );
                 context.report().addCount(ID, "images", 1);
             }

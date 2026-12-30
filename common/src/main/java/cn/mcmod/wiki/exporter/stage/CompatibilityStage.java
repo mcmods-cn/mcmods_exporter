@@ -1,7 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportContext;
-import cn.mcmod.wiki.exporter.task.ExportReport;
+import cn.mcmod.wiki.exporter.task.RecipeViewer;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -27,7 +27,12 @@ public final class CompatibilityStage extends OnceStage {
         capabilities.add(capability("entity_runtime_properties", context.minecraft().level == null ? "unavailable" : "available", "temporary_default_entity"));
         capabilities.add(capability("block_entity_uv_models", "available", "runtime_renderer_and_model_layers"));
         capabilities.add(capability("biome_entity_spawns", context.minecraft().level == null ? "unavailable" : "available", "runtime_biome_registry"));
-        capabilities.add(capability("jei_layouts", jeiRuntimeAvailable() ? "available" : "unavailable", "required_jei_runtime"));
+        capabilities.add(capability("recipes", context.recipeStatus(), context.recipeSource()));
+        RecipeViewer viewer = RecipeViewer.current();
+        boolean layouts = context.config().moduleEnabled("jei") && context.config().profile().includesImages()
+            && java.nio.file.Files.isRegularFile(context.root().resolve("recipes/jei/categories.json"));
+        String status = !layouts ? "unavailable" : "jei".equals(viewer.source()) ? "available" : "degraded";
+        capabilities.add(capability("jei_layouts", status, viewer.source()));
 
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-capabilities/v1");
@@ -50,16 +55,4 @@ public final class CompatibilityStage extends OnceStage {
         return json;
     }
 
-    private static boolean jeiRuntimeAvailable() {
-        if (!Platform.isModLoaded("jei")) {
-            return false;
-        }
-        try {
-            Class<?> plugin = Class.forName("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin");
-            return plugin.getMethod("runtime").invoke(null) != null;
-        } catch (Throwable failure) {
-            ExportReport.rethrowFatal(failure);
-            return false;
-        }
-    }
 }

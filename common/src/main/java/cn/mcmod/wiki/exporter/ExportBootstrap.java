@@ -1,6 +1,6 @@
 package cn.mcmod.wiki.exporter;
 
-import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
+import cn.mcmod.wiki.exporter.task.RecipeViewer;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
@@ -43,7 +43,7 @@ public final class ExportBootstrap {
         }
         try {
             ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDirectory.toPath(), true, null, null);
-            if (config.moduleEnabled("jei") && McModsJeiPlugin.runtime() == null) {
+            if (config.moduleEnabled("jei") && !RecipeViewer.current().ready()) {
                 return;
             }
             automaticStarted = ExportCoordinator.get().request(minecraft, config, automaticNotifier(minecraft));
@@ -79,7 +79,7 @@ public final class ExportBootstrap {
         return component -> {
             McModsExporter.LOGGER.info(component.getString());
             if (minecraft.player != null) {
-                minecraft.player.sendSystemMessage(component);
+                minecraft.player.displayClientMessage(component, false);
             }
         };
     }

@@ -1,16 +1,19 @@
 # MC百科数据导出器
 
-此 Minecraft 客户端 Mod 读取当前世界的注册表、配方、语言和生效资源，用游戏渲染器与 JEI 生成图片和布局，最终在游戏机上写出 ZIP。网站前端负责预检和上传，后端根据项目、版本及权限创建导入修订，公开展示遵循审核流程。[前端](https://github.com/mcmods-cn/mcmods-cn-frontend) · [后端](https://github.com/mcmods-cn/mcmods-cn-backend)
+此 Minecraft 客户端 Mod 读取当前世界的注册表、配方、语言和生效资源，用游戏渲染器与配方查看器生成图片和布局，最终在游戏机上写出 ZIP。网站前端负责预检和上传，后端根据项目、版本及权限创建导入修订，公开展示遵循审核流程。[前端](https://github.com/mcmods-cn/mcmods-cn-frontend) · [后端](https://github.com/mcmods-cn/mcmods-cn-backend)
 
 ## 安装与导出
 
-本分支发布 **0.10.2**，目标为 **Java 21、Minecraft 1.21.1**，安装对应加载器的发布 JAR、Architectury API、JEI，Fabric 另需 Fabric API。构建使用 Fabric Loader 0.16.14、Fabric API 0.116.9+1.21.1 或 NeoForge 21.1.235，以及 Architectury 13.0.8、JEI 19.21.0.247。[构建版本](gradle.properties)
+本分支发布 **0.10.2**，目标为 **Java 21、Minecraft 1.21.4**。两端均需 Architectury API 15.0.3 和对应加载器的发布 JAR。[构建版本](gradle.properties)
 
-进入世界，等到配方、标签和 JEI 可用后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
+- NeoForge 21.4.161 需要 JEI 20.0.0.4。
+- Fabric Loader 0.16.14 需要 Fabric API 0.119.4+1.21.4。[JEI 20 未发布 Fabric 版](https://www.curseforge.com/minecraft/mc-mods/jei/files/6557699)。如需布局、工作站和非物品材料，请安装 Roughly Enough Items（REI）18.0.815 及其依赖。无查看器时仍可导出单人世界的完整注册配方。
+
+进入世界，等到配方、标签和已安装的查看器可用后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
 
 ## 构建与验证
 
-在安装 JDK 21 的环境中使用仓库的 Gradle 8.8 wrapper。Architectury Gradle 插件与 Loom 固定在根 `build.gradle`，升级时同时验证两个加载器。Architectury API 从官方 Maven 仓库解析。首次构建需要访问 Minecraft、Fabric、NeoForge、Architectury、JEI 以及 Gradle 的依赖仓库。
+在安装 JDK 21 的环境中使用仓库的 Gradle 8.8 wrapper。Architectury Gradle 插件与 Loom 固定在根 `build.gradle`，升级时同时验证两个加载器。Architectury API 从官方 Maven 仓库解析。首次构建需要访问 Minecraft、Fabric、NeoForge、Architectury、JEI REI 以及 Gradle 的依赖仓库。
 
 ```sh
 ./gradlew --no-daemon clean :common:test :fabric:build :neoforge:build
@@ -23,7 +26,7 @@ Windows PowerShell 用 `.\gradlew.bat` 执行相同的 Gradle 参数。安装 `f
 
 下载与目标提交对应的 `mcmods-exporter-<commit>` 工作流产物，解包后运行 `sha256sum -c SHA256SUMS`。两个子项目本地生成的发行文件都叫 `mcmods_exporter-0.10.2.jar`，复制时请加上加载器名称。只安装对应加载器的发行 JAR。
 
-从源码启动客户端时，需要将对应加载器的 JEI 完整实现加入开发运行环境。先使用独立单人世界和目标模组生成 ZIP，再以同一文件核验后端解码与网站导入。[开发客户端、诊断与回滚](docs/contract-validation.md#producing-a-package-from-a-checkout)
+从源码启动客户端时，需要将对应加载器的配方查看器加入开发运行环境。先使用独立单人世界和目标模组生成 ZIP，再以同一文件核验后端解码与网站导入。[开发客户端、诊断与回滚](docs/contract-validation.md#producing-a-package-from-a-checkout)
 
 ## 维护入口
 
@@ -31,7 +34,7 @@ Windows PowerShell 用 `.\gradlew.bat` 执行相同的 Gradle 参数。安装 `f
 | --- | --- |
 | 接入客户端事件 | `fabric/`、`neoforge/` 注册命令，在客户端 tick 结束时调用 `ExportBootstrap.tick`，关闭时交给 `ExportCoordinator.clientStopping` 收尾 |
 | 添加导出模块 | 在 common 的 `stage/` 实现阶段，在 `task/ExportPipeline` 定义 profile、选择条件、执行顺序。更新对应 schema 与 fixture，并检验网站消费者 |
-| 修改 JEI 展示 | `JeiRecipeGuiStage`、`RecipeLayoutNormalizer`、`JeiSlotSemantics`。[类别、模板、绑定与概率](docs/jei-template-export-v1.md) · [按类别选择导出模式](docs/recipe-type-export-policy.md) |
+| 修改 JEI 展示 | `RecipeLayoutStage`、`JeiRecipeGuiStage`、`ReiRecipeViewer`、`RecipeLayoutNormalizer`、`JeiSlotSemantics`。[类别、模板、绑定与概率](docs/jei-template-export-v1.md) · [按类别选择导出模式](docs/recipe-type-export-policy.md) |
 | 输出与错误恢复 | `ExportJob` 负责客户端生命周期，`ExportPackage` 负责后台打包，`ExportArchives` 负责校验、发布和暂存目录。[manifest 与网站接收范围](docs/export-format-v1.md) |
 | 世界生成 | `WorldgenDataStage` 汇总运行时定义与数据包规则。[自然生成 v2](docs/worldgen-natural-generation-v2.md) · [结构 v2](docs/worldgen-structure-export-v2.md) · [战利品表 v2](docs/worldgen-loot-tables-v2.md) |
 | 更新协议或移植版本 | [Schema 样例](schema/fixtures/README.md) · [版本适配清单](docs/version-porting.md) · [历史 JEI 顺序字段诊断](docs/legacy-jei-ordering.md) |
@@ -41,8 +44,10 @@ Windows PowerShell 用 `.\gradlew.bat` 执行相同的 Gradle 参数。安装 `f
 打包和完整性校验在后台执行。输出目录所在文件系统须支持同目录硬链接，才能原子发布已完成的 ZIP 并保护同名文件。打包失败或发布前取消时保留暂存目录。构建无法解析插件时先核实上游仓库可达性与本机 JDK 的 CA 信任配置。
 
 
-## 1.21.1 适配
+## 1.21.4 适配
 
-附魔从当前世界的动态注册表读取。物品数据组件通过游戏的 Codec 序列化，配方支持 `RecipeHolder`。JEI 配方保留显式的 `ordered` 值与空值，模板底图在绘制前清除显示覆盖。Mekanism 10.7 的统一化学品栈通过 JEI 和可选的公开方法读取，无需在 Fabric 实例中安装 Mekanism。具体模组、渲染器和资源包的结果需在目标客户端核验。
+请在单人世界导出需要完整 ID、材料与序列化器的配方。导出器在内置服务端线程分批读取 `RecipeMap`。联机时仅能取得查看器同步的配方和已解锁的配方书展示。`compatibility/capabilities.json` 分开记录基础配方与布局能力。
 
-[附魔与按键](docs/registry-enchantments-key-mappings-v1.md) · [实体离屏渲染](docs/entity-renders-1.21.1.md) · [JEI 与自定义绘制检查](docs/contract-validation.md#checking-jei-ingredient-placement-in-game-output)
+`items/*.json` 的模型分支、装备层、方块状态、OBJ 材质和调色板贴图进入同一个资源索引。实体模型通过 `EntityRenderState` 采集。两端复用 v7 类别与 v2 模板、绑定写入器。仅 NeoForge 上的 JEI 插件可读取 JEI 专属内容。
+
+[附魔与按键](docs/registry-enchantments-key-mappings-v1.md) · [实体离屏渲染](docs/entity-renders-1.21.4.md) · [JEI 与自定义绘制检查](docs/contract-validation.md#checking-jei-ingredient-placement-in-game-output)

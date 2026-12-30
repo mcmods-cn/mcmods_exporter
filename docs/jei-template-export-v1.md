@@ -1,5 +1,7 @@
 # JEI 通用模板导出格式 v2
 
+1.21.4 的 NeoForge 端将 JEI `CRAFTING_STATION` 规范化为原有的 `catalyst`。Fabric 端可用 REI 的 `getWorkstations()`、`getInnerBounds()` 和 `clearEntries()` 填充同一格式。REI 仅覆盖其注册的显示，详见[验证说明](contract-validation.md)。
+
 本文档描述当前 `mcmods_exporter` 的 JEI 配方 GUI 导出方式。该格式把配方类别、空白 GUI、槽位几何和具体配方材料拆开，使网站能够用同一模板渲染多条配方，并让 GUI 上的物品保持可点击。
 
 ## 1. 数据分层
@@ -156,7 +158,7 @@ v7 每个类别新增 `export_mode=full|templates_only`、`recipes_omitted` 与 
 
 `rect` 定位交互区域，`visual_rect` 定位材料的绘制区域，二者都以模板逻辑画布的左上角为原点。点击还取决于该配方绑定的 `clickable`。`coordinates_available=false` 时保留缺失状态。
 
-本分支的 0.10.2 从 JEI 19.21 的槽位原点和声明尺寸取得材料绘制区域。普通槽位为 16×16，自定义渲染器可以声明其它尺寸，同一槽位的多个显式渲染器须声明相同尺寸。透明像素、容器填充高度以及渲染器自行绘制的内容取决于具体材料。底板与覆盖层由 JEI 按各自偏移绘入模板 PNG。此前 0.10.0 的 JEI 15.20.0.133 导出可能把局部底板与槽位坐标合并，产生跨越多个槽位的 `visual_rect`。按包来源识别受影响数据。其他 v2 来源仍可提供不同的交互与材料矩形。重新导出会为几何变更的模板生成新的 `template_id`，配方绑定引用同包模板。
+本分支的 0.10.2 从 JEI 20.0.0.4 的槽位原点和声明尺寸取得材料绘制区域。普通槽位为 16×16，自定义渲染器可以声明其它尺寸，同一槽位的多个显式渲染器须声明相同尺寸。透明像素、容器填充高度以及渲染器自行绘制的内容取决于具体材料。底板与覆盖层由 JEI 按各自偏移绘入模板 PNG。此前 0.10.0 的 JEI 15.20.0.133 导出可能把局部底板与槽位坐标合并，产生跨越多个槽位的 `visual_rect`。按包来源识别受影响数据。其他 v2 来源仍可提供不同的交互与材料矩形。重新导出会为几何变更的模板生成新的 `template_id`，配方绑定引用同包模板。
 
 ## 6. 配方绑定集合
 
@@ -184,7 +186,7 @@ v7 每个类别新增 `export_mode=full|templates_only`、`recipes_omitted` 与 
   "recipe_id_source": "minecraft_recipe",
   "recipe_id_canonical": true,
   "source_mod_id": "minecraft",
-  "source_mod_version": "1.21.1",
+  "source_mod_version": "1.21.4",
   "source_mod_id_source": "recipe_id_namespace",
   "origin_kind": "registered_recipe",
   "recipe_key": "minecraft:stick#000001",
@@ -280,7 +282,7 @@ for (const binding of recipe.bindings) {
 可合并模板的检查只能作为管理工具提示，不能在导入时自动合并。只有确认槽位角色、名称、坐标、尺寸、背景语义和机器交互完全等价后，网站侧才可建立人工别名；原始 `(recipe_type_id, template_id)` 必须保留，以便重现导出结果和处理后续版本差异。
 
 
-### 1.21.1 动态布局
+### 1.21.4 动态布局
 
 首次绘制会创建 JEI 的附加控件。导出器随后读取槽位矩形。普通槽位以配方原点为基准，控件槽位使用 JEI 命中测试的父级偏移。无法定位的滚动槽位保留绑定，`coordinates_available` 为 `false`。绘制底图时先清除类别预设的显示覆盖，再创建空覆盖。仍显示材料的槽位会触发错误，导出器不会发布该次底图。
 

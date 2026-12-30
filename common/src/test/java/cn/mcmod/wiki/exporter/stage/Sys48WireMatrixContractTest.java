@@ -9,11 +9,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
-import mezz.jei.api.gui.drawable.IDrawable;
-import mezz.jei.api.recipe.IFocusGroup;
-import mezz.jei.api.recipe.RecipeType;
-import mezz.jei.api.recipe.category.IRecipeCategory;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.AfterEach;
@@ -22,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.InputStream;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -164,7 +158,7 @@ class Sys48WireMatrixContractTest {
         // boundary after category selection/rendering, NOT proof of exclusion
         // or renderEntry's templateOnly omission. The real-client fixture owns
         // those missing upstream assertions and all background pixels.
-        Method write = JeiRecipeGuiStage.class.getDeclaredMethod("writeOutputs", ExportContext.class);
+        Method write = RecipeLayoutStage.class.getDeclaredMethod("writeOutputs", ExportContext.class);
         write.setAccessible(true);write.invoke(stage, context);
         JsonObject crafting = read(context.root().resolve("recipes/jei/templates/minecraft/crafting.json"));
         JsonObject mirror = read(context.root().resolve("recipes/jei/templates/geometryfixture/mirror.json"));
@@ -195,13 +189,12 @@ class Sys48WireMatrixContractTest {
     @SuppressWarnings("unchecked")
     private static void addBoundary(JeiRecipeGuiStage stage, String typeId, List<JsonObject> vectors,
                                     boolean templatesOnly, Map<String, String> ids) throws Exception {
-        RecipeType<Object> type = new RecipeType<>(ResourceLocation.parse(typeId), Object.class);
-        BoundaryCategory category = new BoundaryCategory(type);
-        Class<?> entryClass = Class.forName(JeiRecipeGuiStage.class.getName() + "$Entry");
-        Constructor<?> constructor = entryClass.getDeclaredConstructors()[0];constructor.setAccessible(true);
-        List<Object> entries = (List<Object>) value(stage, "entries");
-        entries.add(constructor.newInstance(entries.size(), type, category, new Object(), 0,
-            ResourceLocation.fromNamespaceAndPath("geometryfixture", "boundary_" + entries.size()), "declared_wire_contract", true, null));
+        var category = new RecipeLayoutStage.Category(ResourceLocation.parse(typeId),
+            () -> Component.literal("Declared writer boundary"), 180, 90, JsonArray::new);
+        List<RecipeLayoutStage.Entry> entries = (List<RecipeLayoutStage.Entry>) value(stage, "entries");
+        entries.add(new RecipeLayoutStage.Entry(entries.size(), category, new Object(), 0,
+            ResourceLocation.fromNamespaceAndPath("geometryfixture", "boundary_" + entries.size()),
+            "declared_wire_contract", true, null, () -> { throw new AssertionError("real GL fixture required"); }));
         Map<String, LinkedHashMap<String, JsonObject>> allTemplates = (Map<String, LinkedHashMap<String, JsonObject>>) value(stage, "templatesByCategory");
         Map<String, JsonArray> allRecipes = (Map<String, JsonArray>) value(stage, "recipesByCategory");
         LinkedHashMap<String, JsonObject> templates = new LinkedHashMap<>();JsonArray recipes = new JsonArray();
@@ -228,7 +221,7 @@ class Sys48WireMatrixContractTest {
     }
 
     private static Object value(JeiRecipeGuiStage stage, String name) throws Exception {
-        Field field = JeiRecipeGuiStage.class.getDeclaredField(name);field.setAccessible(true);return field.get(stage);
+        Field field = RecipeLayoutStage.class.getDeclaredField(name);field.setAccessible(true);return field.get(stage);
     }
     private static Object valueUnchecked(JeiRecipeGuiStage stage, String name) {
         try { return value(stage, name); } catch (Exception e) { throw new AssertionError(e); }
@@ -250,12 +243,4 @@ class Sys48WireMatrixContractTest {
         assertEquals(nbt, ingredient.get("nbt_snbt").getAsString());
     }
 
-    private record BoundaryCategory(RecipeType<Object> getRecipeType) implements IRecipeCategory<Object> {
-        @Override public Component getTitle() { return Component.literal("Declared writer boundary, not a running game"); }
-        @Override public int getWidth() { return 180; }
-        @Override public int getHeight() { return 90; }
-        @Override @SuppressWarnings("removal") public IDrawable getBackground() { throw new AssertionError("real GL fixture required"); }
-        @Override public IDrawable getIcon() { throw new AssertionError("real GL fixture required"); }
-        @Override public void setRecipe(IRecipeLayoutBuilder builder, Object recipe, IFocusGroup focuses) { throw new AssertionError("real JEI fixture required"); }
-    }
 }

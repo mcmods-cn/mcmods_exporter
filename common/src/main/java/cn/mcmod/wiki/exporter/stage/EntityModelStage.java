@@ -9,12 +9,13 @@ import cn.mcmod.wiki.exporter.util.JsonFiles;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.EntityModel;
-import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 
@@ -49,17 +50,17 @@ public final class EntityModelStage implements ExportStage {
         Entry entry = entries.get(index++);
         Entity entity = null;
         try {
-            entity = entry.type.create(context.minecraft().level);
+            entity = entry.type.create(context.minecraft().level, EntitySpawnReason.COMMAND);
             if (!(entity instanceof LivingEntity living)) {
                 context.report().addCount(ID, "not_living", 1);
                 return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
             }
-            EntityRenderer<? super LivingEntity> renderer = context.minecraft().getEntityRenderDispatcher().getRenderer(living);
-            if (!(renderer instanceof LivingEntityRenderer<?, ?> livingRenderer)) {
+            var renderer = context.minecraft().getEntityRenderDispatcher().getRenderer(living);
+            if (!(renderer instanceof LivingEntityRenderer<?, ?, ?> livingRenderer)) {
                 context.report().addCount(ID, "unsupported_renderer", 1);
                 return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
             }
-            capture(context, entry.id, living, renderer, livingRenderer);
+            capture(context, entry.id, living, livingRenderer);
             context.report().addCount(ID, "models", 1);
         } catch (Throwable throwable) {
             context.report().error(ID, entry.id, throwable);
@@ -76,21 +77,24 @@ public final class EntityModelStage implements ExportStage {
         ExportContext context,
         ResourceLocation id,
         LivingEntity entity,
-        EntityRenderer renderer,
         LivingEntityRenderer livingRenderer
     ) throws Exception {
+        // Use a fresh state: the dispatcher reuses its own state for every frame.
+        var state = (LivingEntityRenderState) livingRenderer.createRenderState();
+        livingRenderer.extractRenderState(entity, state, 0.0F);
+        state.ageInTicks = 0;
+        state.walkAnimationPos = 0;
+        state.walkAnimationSpeed = 0;
+        state.yRot = 0;
+        state.xRot = 0;
         EntityModel model = livingRenderer.getModel();
-        model.young = entity.isBaby();
-        model.riding = false;
-        model.attackTime = 0.0F;
-        model.prepareMobModel(entity, 0.0F, 0.0F, 0.0F);
-        model.setupAnim(entity, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+        model.setupAnim(state);
         ObjVertexConsumer consumer = new ObjVertexConsumer();
         model.renderToBuffer(new PoseStack(), consumer, 15728880, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
 
         Path objPath = ExportPaths.idFile(context.root(), "entities/models", null, id, ".obj");
         consumer.write(objPath, id.toString());
-        ResourceLocation texture = renderer.getTextureLocation(entity);
+        ResourceLocation texture = livingRenderer.getTextureLocation(state);
         JsonObject metadata = new JsonObject();
         metadata.addProperty("schema_version", "mcmods-entity-model/v1");
         metadata.addProperty("id", id.toString());

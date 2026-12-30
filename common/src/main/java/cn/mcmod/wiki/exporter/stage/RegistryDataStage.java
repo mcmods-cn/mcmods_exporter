@@ -27,6 +27,7 @@ import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -98,7 +99,7 @@ public final class RegistryDataStage implements ExportStage {
         registries.add(registryDump(context, "mob_effects", () -> sortedEntries(BuiltInRegistries.MOB_EFFECT),
             (id, effect) -> effectJson(context, id, effect)));
         registries.add(registryDump(context, "enchantments", () ->
-            sortedEntries(context.minecraft().level.registryAccess().registryOrThrow(Registries.ENCHANTMENT)),
+            sortedEntries(context.minecraft().level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT)),
             (id, enchantment) -> enchantmentJson(context, id, enchantment)));
         registries.add(registryDump(context, "fluids", () -> sortedEntries(BuiltInRegistries.FLUID),
             (id, fluid) -> fluidJson(context, id, fluid)));
@@ -261,8 +262,8 @@ public final class RegistryDataStage implements ExportStage {
     }
 
     private static JsonObject enchantmentJson(ExportContext context, ResourceLocation id, Enchantment enchantment) {
-        var registry = context.minecraft().level.registryAccess().registryOrThrow(Registries.ENCHANTMENT);
-        var holder = registry.getHolderOrThrow(ResourceKey.create(Registries.ENCHANTMENT, id));
+        var registry = context.minecraft().level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        var holder = registry.getOrThrow(ResourceKey.create(Registries.ENCHANTMENT, id));
         String translationKey = enchantment.description().getContents() instanceof TranslatableContents translatable
             ? translatable.getKey()
             : "enchantment." + id.getNamespace() + "." + id.getPath();
@@ -387,7 +388,7 @@ public final class RegistryDataStage implements ExportStage {
             json.add("tooltips", localized);
             json.addProperty("tooltip_context", "default_stack_normal");
         } catch (Throwable throwable) {
-            context.report().error(ID, stack.getDescriptionId() + ":tooltips", throwable);
+            context.report().error(ID, stack.getItem().getDescriptionId() + ":tooltips", throwable);
         }
     }
 
@@ -396,7 +397,7 @@ public final class RegistryDataStage implements ExportStage {
         for (var entry : items) {
             if (entry.getValue() instanceof SpawnEggItem egg) {
                 try {
-                    EntityType<?> type = egg.getType(egg.getDefaultInstance());
+                    EntityType<?> type = egg.getType(context.minecraft().level.registryAccess(), egg.getDefaultInstance());
                     spawnEggs.computeIfAbsent(type, ignored -> new ArrayList<>()).add(entry.getKey().location());
                 } catch (Throwable failure) {
                     context.report().error(ID, entry.getKey().location(), failure);
@@ -423,7 +424,7 @@ public final class RegistryDataStage implements ExportStage {
         }
         Entity entity = null;
         try {
-            entity = type.create(context.minecraft().level);
+            entity = type.create(context.minecraft().level, EntitySpawnReason.COMMAND);
             if (entity == null) {
                 json.addProperty("runtime_properties_available", false);
                 return;
@@ -456,7 +457,7 @@ public final class RegistryDataStage implements ExportStage {
                 json.addProperty("mob_type", mobTypeName(living));
                 json.addProperty("max_health", living.getMaxHealth());
                 json.addProperty("armor_value", living.getArmorValue());
-                json.addProperty("default_loot_table", living.getLootTable().location().toString());
+                living.getLootTable().ifPresent(key -> json.addProperty("default_loot_table", key.location().toString()));
                 JsonArray attributes = new JsonArray();
                 BuiltInRegistries.ATTRIBUTE.entrySet().stream()
                     .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))

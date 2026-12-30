@@ -32,6 +32,10 @@ final class RecipeParameterExtractor {
         if (recipe == null) {
             return result;
         }
+        if (recipe instanceof net.minecraft.world.item.crafting.AbstractCookingRecipe cooking) {
+            result.addProperty("cooking_time", cooking.cookingTime());
+            result.addProperty("experience", cooking.experience());
+        }
         TreeSet<Method> methods = new TreeSet<>(Comparator.comparing(Method::getName));
         Method[] candidates;
         try {

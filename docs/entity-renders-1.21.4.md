@@ -1,8 +1,6 @@
-# Minecraft 1.21.1 生物渲染图
+# Minecraft 1.21.4 生物渲染图
 
-从 `mcmods_exporter` 0.9.4 开始，1.21.1 生物渲染图不再调用带主窗口 Scissor 裁剪的 `InventoryScreen.renderEntityInInventoryFollowsMouse`。
-
-Minecraft 1.21.1 的该方法会按照游戏主窗口的尺寸换算裁剪区域，而导出器使用独立的 32、128 或 256 像素离屏帧缓冲。两者坐标空间不同会导致实体被完整裁掉，最终 PNG 文件存在但全部像素透明。
+1.21.4 的 `InventoryScreen.renderEntityInInventory` 通过渲染分发器创建并渲染实体状态。离屏目标与主窗口的裁剪坐标不同，因此使用不启用主窗口裁剪的入口。静态 OBJ 单独创建并提取 `LivingEntityRenderState`，清零行走动画与头部角度，以基础模型空闲姿势导出顶点、UV 和材质引用。
 
 导出器现在直接调用无 Scissor 的底层实体渲染入口，并自行设置固定的斜向身体、头部和相机角度。输出仍位于：
 

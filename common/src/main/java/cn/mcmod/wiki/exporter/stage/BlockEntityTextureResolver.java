@@ -59,8 +59,14 @@ final class BlockEntityTextureResolver {
         );
     }
 
+    static List<TextureReference> rendererTextures(Object renderer) {
+        Map<String, TextureReference> references = new LinkedHashMap<>();
+        collectRendererValues(renderer, references);
+        return List.copyOf(references.values());
+    }
+
     private static void collectRendererValues(
-        BlockEntityRenderer<?> renderer,
+        Object renderer,
         Map<String, TextureReference> references
     ) {
         if (renderer == null) {

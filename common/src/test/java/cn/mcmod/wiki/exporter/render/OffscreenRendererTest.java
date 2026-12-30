@@ -48,7 +48,8 @@ class OffscreenRendererTest {
     void publishesCompleteNativeImageWithAlpha(@TempDir Path temporary) throws IOException {
         Path file = temporary.resolve("example.png");
         try (NativeImage image = new NativeImage(4, 4, true)) {
-            image.setPixelRGBA(1, 2, 0x80336699);
+            // 1.21.4 setPixel takes ARGB, matching BufferedImage.getRGB.
+            image.setPixel(1, 2, 0x80996633);
             OffscreenRenderer.writePng(image, file);
         }
         OffscreenRenderer.requireCompletePng(file);
@@ -63,7 +64,7 @@ class OffscreenRendererTest {
             image.fillRect(0, 0, 4, 4, 0x00000000);
             assertFalse(OffscreenRenderer.hasVisiblePixels(image));
 
-            image.setPixelRGBA(2, 1, 0xFF336699);
+            image.setPixel(2, 1, 0xFF336699);
             assertTrue(OffscreenRenderer.hasVisiblePixels(image));
         }
     }

@@ -105,6 +105,7 @@ final class ExportJob {
                 }
                 StageResult result = stage.step(context);
                 workSteps++;
+                if (result == StageResult.WAIT_FOR_TICK) return;
                 if (result == StageResult.DONE) {
                     context.report().stageFinished(stage.id());
                     notify(Component.literal("[mcmods_exporter] 完成: " + stage.id()));

@@ -55,7 +55,7 @@ final class WorldgenRegistryDefinitions {
     }
 
     private <T> void select(ExportContext context, RegistryDataLoader.RegistryData<T> type) {
-        Registry<T> registry = access.registry(type.key()).orElse(null);
+        Registry<T> registry = access.lookup(type.key()).orElse(null);
         if (registry == null) {
             return;
         }
@@ -69,7 +69,7 @@ final class WorldgenRegistryDefinitions {
             }
             String subject = "runtime_definition:" + registryId + "/" + id;
             try {
-                T value = registry.get(id);
+                T value = registry.getValue(id);
                 if (value == null) {
                     return;
                 }

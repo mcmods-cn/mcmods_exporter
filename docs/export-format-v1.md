@@ -53,11 +53,16 @@
 
 ## 配方
 
+1.21.4 单人世界由内置服务端分批读取所有 `RecipeHolder`。`recipes/recipes.json` 中的 `recipes` 继续使用 v2 字段。在 Codec 可编码时，额外的 `recipe_data` 保留动态配方、自定义材料与输出等序列化细节。配方 ID 使用资源位置。工作台配方的空格保留原位置。
+
+联机时只把有真实配方 ID 的查看器同步对象写入 `recipes`。全命名空间导出的 `client_displays` 可选数组保存已解锁的配方书展示。其 `display_index` 属于当前连接，不计入 `count`，也不作为注册 ID 或归属依据。该模式在能力文件中标记为 `degraded`，无可用数据则为 `unavailable`。
+
+
 `ingredients` 中每个元素是一格输入；`alternatives` 是 tag 或复合 Ingredient 展开后的可选 ItemStack。`nbt_snbt` 对应非空的 `CUSTOM_DATA`。物品栈的 `components` 和注册表的 `default_components` 是用当前注册表及游戏 Codec 编码的 SNBT 组件变更集，含显式移除的默认组件。空变更集不写。导出器在游戏中完成展开和清洗，网站不应再依赖原始配方 JSON。
 
 基础配方与 JEI 配方索引/布局统一输出 `layout_kind`、`ordered` 和 `layout_classification_source`。`layout_kind=shaped` 表示有序工作台配方，`shapeless` 表示无序工作台配方，`not_applicable` 表示熔炉或模组机器等不适用“有序/无序”语义的配方，`unknown` 表示该对象属于工作台配方但无法可靠判断，或 JEI 没有提供 Minecraft `Recipe` 对象。只有 `shaped`/`shapeless` 的 `ordered` 分别为 `true`/`false`，其余情况显式输出 `null`；`layout_classification_source` 说明判断来自配方类、serializer、配方类型或数据不可用。有序配方继续额外输出 `width`、`height`。网站必须保存未知值，不得根据 Java 类名、JEI 槽位坐标或 serializer 名称片段猜测。
 
-JEI GUI 尺寸由类别决定，默认按逻辑尺寸 4 倍输出，以减少网站放大显示时的模糊；`recipes/jei/categories.json` 同时记录逻辑宽高和 `image_scale`。JEI 是强制客户端依赖；若某个低版本 JEI 缺少布局 API，只将对应能力标记为不可用，不生成猜测式或烘焙物品的 GUI 图片。
+JEI GUI 尺寸由类别决定，默认按逻辑尺寸 4 倍输出，以减少网站放大显示时的模糊；`recipes/jei/categories.json` 同时记录逻辑宽高和 `image_scale`。NeoForge 需要 JEI 20.0.0.4。Fabric 的 REI 适配器复用相同布局协议，能力来源为 `rei_displays`。
 
 JEI 使用“合成方式背景、通用槽位模板、具体配方绑定”三层分离结构；完整规范和前端流程见 [`jei-template-export-v1.md`](jei-template-export-v1.md)：
 
@@ -135,7 +140,7 @@ Mekanism 10.7 使用统一的 `mekanism.api.chemical.ChemicalStack`。为兼容 
 - `entity_spawns.json`：目标群系完整刷怪表，以及外部群系中与目标实体有关的刷怪行；
 - `natural_generation.json`：`mcmods-natural-generation/v2` 面向百科的规范化自然生成目录。以放置地物为主键，将配置地物、生成结果、替换目标、放置参数、生成阶段、运行时群系引用和 Forge/NeoForge Biome Modifier 合并成一条记录；洞穴/峡谷等配置雕刻器作为 `configured_carver` 条目。噪声、密度函数和世界预设等技术注册表不会成为公开目录条目；
 - `structures.json`：`mcmods-structures/v2` 顶层结构大类目录。每项对应一个 `worldgen/structure` 注册 ID，并包含已规范化的群系、生成阶段、地形适配、起始结构池和结构集放置参数；
-- `loot_tables.json`：`mcmods-loot-tables/v2` 战利品表、谓词与物品修饰器。每张表有可用的生效 `definition`、规范化 `pools[]`、递归 `entries[]`、rolls、条件、函数、权重和静态候选产物。根节点以 `definition_count`、`definition_missing_count` 与 `normalized_pool_count` 记录完整性。原版 `gameplay/fishing/**` 的 `category` 为 `fishing`。`possible_item_ids` 与 `possible_item_tags` 包含嵌套表的静态候选。运行时条件、动态表与函数可能改变掉落，因此 `possible_items_complete=false`。当前构建读取 Minecraft 1.21.1 的 `loot_table/`、`predicate/`、`item_modifier/` 单数目录。
+- `loot_tables.json`：`mcmods-loot-tables/v2` 战利品表、谓词与物品修饰器。每张表有可用的生效 `definition`、规范化 `pools[]`、递归 `entries[]`、rolls、条件、函数、权重和静态候选产物。根节点以 `definition_count`、`definition_missing_count` 与 `normalized_pool_count` 记录完整性。原版 `gameplay/fishing/**` 的 `category` 为 `fishing`。`possible_item_ids` 与 `possible_item_tags` 包含嵌套表的静态候选。运行时条件、动态表与函数可能改变掉落，因此 `possible_items_complete=false`。当前构建读取 Minecraft 1.21.4 的 `loot_table/`、`predicate/`、`item_modifier/` 单数目录。
 - `data_files.json`：全部导出原始服务端数据文件的逻辑 ID、ZIP 路径、类型、大小和可用的 `source_mod_id`。命名空间归属与提供资源的 Mod 可以不同。早期 v1 文件项可以缺少这个来源字段。
 
 单人世界使用集成服务器的当前生效资源栈，因此数据包覆盖也会反映在导出结果中。连接远程服务器时，Minecraft 不会把完整服务端数据包下发给客户端，导出器只能回退扫描已安装 Mod 自带的 `data/`；此时 `data_files.json` 的 `resource_source=installed_mod_fallback` 且 `remote_server_data_complete=false`，网站不得把它误认为远程服务器完整数据快照。

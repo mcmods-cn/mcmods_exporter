@@ -6,7 +6,7 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.VertexSorting;
+import com.mojang.blaze3d.ProjectionType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -39,6 +39,8 @@ public final class OffscreenRenderer {
     }
 
     public static void renderItem(ItemStack stack, int size, Path output) throws Exception {
+        // GuiGraphics delegates to ItemModelResolver.updateForTopItem in GUI context,
+        // including composite, conditional, range and special item models.
         renderGui(size, size, 16, 16, output, graphics -> graphics.renderFakeItem(stack, 0, 0));
     }
 
@@ -138,21 +140,20 @@ public final class OffscreenRenderer {
         RenderSystem.assertOnRenderThread();
         Minecraft minecraft = Minecraft.getInstance();
         RenderTarget mainTarget = minecraft.getMainRenderTarget();
-        TextureTarget target = new TextureTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
+        TextureTarget target = new TextureTarget(pixelWidth, pixelHeight, true);
         Matrix4fStack modelView = RenderSystem.getModelViewStack();
         RenderSystem.backupProjectionMatrix();
         modelView.pushMatrix();
         try {
             target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-            target.clear(Minecraft.ON_OSX);
+            target.clear();
             target.bindWrite(true);
             RenderSystem.setProjectionMatrix(
                 new Matrix4f().setOrtho(0.0F, logicalWidth, logicalHeight, 0.0F, 1000.0F, 21000.0F),
-                VertexSorting.ORTHOGRAPHIC_Z
+                ProjectionType.ORTHOGRAPHIC
             );
             modelView.identity();
             modelView.translate(0.0F, 0.0F, -11000.0F);
-            RenderSystem.applyModelViewMatrix();
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.enableDepthTest();
@@ -178,7 +179,6 @@ public final class OffscreenRenderer {
             return List.of();
         } finally {
             modelView.popMatrix();
-            RenderSystem.applyModelViewMatrix();
             RenderSystem.restoreProjectionMatrix();
             target.destroyBuffers();
             mainTarget.bindWrite(true);
@@ -305,7 +305,7 @@ public final class OffscreenRenderer {
     static boolean hasVisiblePixels(NativeImage image) {
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
-                if ((image.getPixelRGBA(x, y) >>> 24) != 0) {
+                if ((image.getPixel(x, y) >>> 24) != 0) {
                     return true;
                 }
             }

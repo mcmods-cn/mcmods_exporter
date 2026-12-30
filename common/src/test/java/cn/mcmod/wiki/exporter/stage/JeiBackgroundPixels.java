@@ -67,7 +67,7 @@ public final class JeiBackgroundPixels {
             List.of(), frame, null, null, null);
         var slot = new RecipeSlot(RecipeIngredientRole.INPUT, rect, FIRST, List.of(), List.of(item),
             List.of(item), frame, null, null, null);
-        slot.createDisplayOverrides().addTypedIngredient(override);
+        slot.createDisplayOverrides().addTypedIngredients(List.of(override));
         int[] control = draw(empty);
         int[] filled = draw(slot);
         int changed = 0;

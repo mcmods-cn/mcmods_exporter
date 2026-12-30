@@ -212,7 +212,7 @@ public final class AdvancementStage extends OnceStage {
         rewards.loot().forEach(key -> loot.add(key.location().toString()));
         output.add("loot", loot);
         JsonArray recipes = new JsonArray();
-        rewards.recipes().forEach(recipe -> recipes.add(recipe.toString()));
+        rewards.recipes().forEach(recipe -> recipes.add(recipe.location().toString()));
         output.add("recipes", recipes);
         rewards.function().ifPresent(function -> output.addProperty("function", function.getId().toString()));
         json.add("rewards", output);

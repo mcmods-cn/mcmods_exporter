@@ -17,14 +17,11 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ArmorItem;
-import net.minecraft.world.item.ArmorMaterial;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.DiggerItem;
-import net.minecraft.world.item.ElytraItem;
-import net.minecraft.world.item.Equipable;
 import net.minecraft.world.item.FishingRodItem;
 import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.Item;
@@ -35,11 +32,11 @@ import net.minecraft.world.item.ShearsItem;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.ShovelItem;
 import net.minecraft.world.item.SwordItem;
-import net.minecraft.world.item.Tier;
-import net.minecraft.world.item.TieredItem;
-import net.minecraft.world.item.Tiers;
+import net.minecraft.world.item.ToolMaterial;
 import net.minecraft.world.item.TridentItem;
-import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.consume_effects.ApplyStatusEffectsConsumeEffect;
+import net.minecraft.world.item.equipment.ArmorType;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -72,6 +69,11 @@ final class RegistryPropertyExtractor {
     }
 
     static void addItemProperties(ExportContext context, JsonObject json, Item item, ItemStack stack) {
+        addItemProperties(context, json, item, stack, context.minecraft().level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT));
+    }
+
+    static void addItemProperties(ExportContext context, JsonObject json, Item item, ItemStack stack,
+                                  Registry<Enchantment> enchantments) {
         List<String> itemTags = stack.getTags()
             .map(tag -> tag.location().toString())
             .sorted()
@@ -84,16 +86,15 @@ final class RegistryPropertyExtractor {
         durability.addProperty("max_damage", stack.getMaxDamage());
         json.add("durability", durability);
 
-        json.addProperty("fire_resistant", stack.has(DataComponents.FIRE_RESISTANT));
+        var resistant = stack.get(DataComponents.DAMAGE_RESISTANT);
+        json.addProperty("fire_resistant", resistant != null && resistant.types().equals(DamageTypeTags.IS_FIRE));
         json.addProperty("use_animation", stack.getUseAnimation().name().toLowerCase(Locale.ROOT));
-        if (context.minecraft().player != null) {
+        if (context.minecraft() != null && context.minecraft().player != null) {
             json.addProperty("use_duration_ticks", stack.getUseDuration(context.minecraft().player));
         }
-        if (item.hasCraftingRemainingItem()) {
-            ResourceLocation remainder = BuiltInRegistries.ITEM.getKey(item.getCraftingRemainingItem());
-            if (remainder != null) {
-                json.addProperty("crafting_remainder", remainder.toString());
-            }
+        ItemStack remainder = item.getCraftingRemainder();
+        if (!remainder.isEmpty()) {
+            json.addProperty("crafting_remainder", BuiltInRegistries.ITEM.getKey(remainder.getItem()).toString());
         }
 
         LinkedHashSet<String> types = classifyItem(item, stack, itemTags);
@@ -102,10 +103,10 @@ final class RegistryPropertyExtractor {
             json.addProperty("primary_type", primaryType(types));
         }
 
-        addTool(json, item, types);
-        addEnchanting(context, json, item, stack);
+        addTool(json, stack, types);
+        addEnchanting(context, json, stack, enchantments);
         addAttributes(json, stack);
-        addEquipment(json, item);
+        addEquipment(json, stack);
         addFood(context, json, stack);
     }
 
@@ -121,9 +122,7 @@ final class RegistryPropertyExtractor {
         json.addProperty("liquid", state.liquid());
         json.addProperty("randomly_ticking", state.isRandomlyTicking());
         json.addProperty("piston_reaction", state.getPistonPushReaction().name().toLowerCase(Locale.ROOT));
-        if (block.getLootTable() != null) {
-            json.addProperty("loot_table", block.getLootTable().location().toString());
-        }
+        block.getLootTable().ifPresent(key -> json.addProperty("loot_table", key.location().toString()));
 
         List<String> blockTags = state.getTags()
             .map(tag -> tag.location().toString())
@@ -186,43 +185,77 @@ final class RegistryPropertyExtractor {
         return mining;
     }
 
-    private static void addTool(JsonObject json, Item item, Set<String> itemTypes) {
+    private static int enchantmentValue(ItemStack stack) {
+        var enchantable = stack.get(DataComponents.ENCHANTABLE);
+        return enchantable == null ? 0 : enchantable.value();
+    }
+
+    private static JsonArray repairItems(ItemStack stack) {
+        var repair = stack.get(DataComponents.REPAIRABLE);
+        if (repair == null) return new JsonArray();
+        return strings(repair.items().stream().map(holder -> BuiltInRegistries.ITEM.getKey(holder.value()).toString())
+            .distinct().sorted().toList());
+    }
+
+    static void addTool(JsonObject json, ItemStack stack, Set<String> itemTypes) {
+        var component = stack.get(DataComponents.TOOL);
         List<String> toolTypes = itemTypes.stream().filter(RegistryPropertyExtractor::isToolType).toList();
-        if (toolTypes.isEmpty() && !(item instanceof TieredItem)) {
-            return;
-        }
+        if (toolTypes.isEmpty() && component == null) return;
 
         JsonObject tool = new JsonObject();
         tool.add("types", strings(toolTypes));
-        if (item instanceof TieredItem tieredItem) {
-            Tier tier = tieredItem.getTier();
-            JsonObject tierJson = new JsonObject();
-            String tierId = vanillaTierId(tier);
-            if (tierId != null) {
-                tierJson.addProperty("id", tierId);
+        if (component != null) {
+            tool.addProperty("default_mining_speed", component.defaultMiningSpeed());
+            tool.addProperty("damage_per_block", component.damagePerBlock());
+            JsonArray rules = new JsonArray();
+            for (var rule : component.rules()) {
+                JsonObject row = new JsonObject();
+                rule.blocks().unwrapKey().ifPresentOrElse(
+                    key -> row.addProperty("tag", key.location().toString()),
+                    () -> row.add("blocks", strings(rule.blocks().stream()
+                        .map(block -> BuiltInRegistries.BLOCK.getKey(block.value()).toString()).sorted().toList())));
+                rule.speed().ifPresent(speed -> row.addProperty("speed", speed));
+                rule.correctForDrops().ifPresent(correct -> row.addProperty("correct_for_drops", correct));
+                rules.add(row);
             }
-            Integer miningLevel = vanillaTierLevel(tier);
-            if (miningLevel != null) {
-                tierJson.addProperty("mining_level", miningLevel);
+            tool.add("rules", rules);
+            tool.add("repair_items", repairItems(stack));
+            // 1.21.4 flattens material properties into components. Only identify a tier
+            // when the live properties match, including swords without a mining rule.
+            var repair = stack.get(DataComponents.REPAIRABLE);
+            for (var tier : List.of(ToolMaterial.WOOD, ToolMaterial.STONE, ToolMaterial.IRON,
+                ToolMaterial.DIAMOND, ToolMaterial.NETHERITE, ToolMaterial.GOLD)) {
+                if (tier.durability() != stack.getMaxDamage() || tier.enchantmentValue() != enchantmentValue(stack)) continue;
+                boolean sword = stack.getItem() instanceof SwordItem && repair != null
+                    && repair.items().unwrapKey().filter(tier.repairItems()::equals).isPresent();
+                boolean matchingTool = component.rules().stream().anyMatch(rule ->
+                    rule.correctForDrops().equals(java.util.Optional.of(false))
+                        && rule.blocks().unwrapKey().filter(tier.incorrectBlocksForDrops()::equals).isPresent())
+                    && component.rules().stream().anyMatch(rule -> rule.speed().filter(speed -> speed == tier.speed()).isPresent());
+                if (!sword && !matchingTool) continue;
+                JsonObject result = new JsonObject();
+                String name = vanillaTierId(tier);
+                result.addProperty("id", name);
+                result.addProperty("mining_level", VANILLA_MINING_LEVELS.get(resourcePath(name)));
+                result.addProperty("incorrect_blocks_for_drops", tier.incorrectBlocksForDrops().location().toString());
+                result.addProperty("durability", stack.getMaxDamage());
+                result.addProperty("mining_speed", tier.speed());
+                result.addProperty("attack_damage_bonus", tier.attackDamageBonus());
+                result.addProperty("enchantment_value", enchantmentValue(stack));
+                result.add("repair_items", repairItems(stack));
+                tool.add("tier", result);
+                break;
             }
-            tierJson.addProperty("incorrect_blocks_for_drops", tier.getIncorrectBlocksForDrops().location().toString());
-            tierJson.addProperty("durability", tier.getUses());
-            tierJson.addProperty("mining_speed", tier.getSpeed());
-            tierJson.addProperty("attack_damage_bonus", tier.getAttackDamageBonus());
-            tierJson.addProperty("enchantment_value", tier.getEnchantmentValue());
-            tierJson.add("repair_items", ingredientItems(tier.getRepairIngredient()));
-            tool.add("tier", tierJson);
         }
         json.add("tool", tool);
     }
 
-    private static void addEnchanting(ExportContext context, JsonObject json, Item item, ItemStack stack) {
+    private static void addEnchanting(ExportContext context, JsonObject json, ItemStack stack, Registry<Enchantment> registry) {
         JsonObject enchanting = new JsonObject();
         enchanting.addProperty("enchantable", stack.isEnchantable());
-        enchanting.addProperty("enchantment_value", item.getEnchantmentValue());
+        enchanting.addProperty("enchantment_value", enchantmentValue(stack));
 
         JsonArray compatible = new JsonArray();
-        Registry<Enchantment> registry = context.minecraft().level.registryAccess().registryOrThrow(Registries.ENCHANTMENT);
         registry.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> {
@@ -279,29 +312,34 @@ final class RegistryPropertyExtractor {
         }
     }
 
-    private static void addEquipment(JsonObject json, Item item) {
-        if (item instanceof Equipable equipable) {
-            json.addProperty("equipment_slot", equipable.getEquipmentSlot().getName());
+    static void addEquipment(JsonObject json, ItemStack stack) {
+        var equipment = stack.get(DataComponents.EQUIPPABLE);
+        if (equipment == null) return;
+        EquipmentSlot slot = equipment.slot();
+        json.addProperty("equipment_slot", slot.getName());
+        var modifiers = new java.util.HashMap<Holder<Attribute>, List<AttributeModifier>>();
+        stack.forEachModifier(slot, (key, modifier) ->
+            modifiers.computeIfAbsent(key, ignored -> new ArrayList<>()).add(modifier));
+        if (!(stack.getItem() instanceof ArmorItem) && !modifiers.containsKey(Attributes.ARMOR)) return;
+        for (ArmorType type : ArmorType.values()) {
+            if (type.getSlot() != slot) continue;
+            JsonObject armor = new JsonObject();
+            armor.addProperty("type", type.getName());
+            armor.addProperty("slot", slot.getName());
+            equipment.assetId().ifPresent(key -> armor.addProperty("material", key.location().toString()));
+            armor.addProperty("defense", (int) equippedValue(Attributes.ARMOR, 0, modifiers.getOrDefault(Attributes.ARMOR, List.of())));
+            armor.addProperty("toughness", equippedValue(Attributes.ARMOR_TOUGHNESS, 0,
+                modifiers.getOrDefault(Attributes.ARMOR_TOUGHNESS, List.of())));
+            armor.addProperty("knockback_resistance", equippedValue(Attributes.KNOCKBACK_RESISTANCE, 0,
+                modifiers.getOrDefault(Attributes.KNOCKBACK_RESISTANCE, List.of())));
+            armor.addProperty("enchantment_value", enchantmentValue(stack));
+            armor.add("repair_items", repairItems(stack));
+            json.add("armor", armor);
+            break;
         }
-        if (!(item instanceof ArmorItem armorItem)) {
-            return;
-        }
-
-        JsonObject armor = new JsonObject();
-        armor.addProperty("type", armorItem.getType().getName());
-        armor.addProperty("slot", armorItem.getEquipmentSlot().getName());
-        Holder<ArmorMaterial> materialHolder = armorItem.getMaterial();
-        ArmorMaterial material = materialHolder.value();
-        materialHolder.unwrapKey().ifPresent(key -> armor.addProperty("material", key.location().toString()));
-        armor.addProperty("defense", armorItem.getDefense());
-        armor.addProperty("toughness", armorItem.getToughness());
-        armor.addProperty("knockback_resistance", material.knockbackResistance());
-        armor.addProperty("enchantment_value", armorItem.getEnchantmentValue());
-        armor.add("repair_items", ingredientItems(material.repairIngredient().get()));
-        json.add("armor", armor);
     }
 
-    private static void addFood(ExportContext context, JsonObject json, ItemStack stack) {
+    static void addFood(ExportContext context, JsonObject json, ItemStack stack) {
         FoodProperties properties = stack.get(DataComponents.FOOD);
         if (properties == null) {
             return;
@@ -311,20 +349,26 @@ final class RegistryPropertyExtractor {
         food.addProperty("nutrition", properties.nutrition());
         food.addProperty("saturation_modifier", properties.saturation());
         food.addProperty("always_edible", properties.canAlwaysEat());
-        food.addProperty("eat_duration_ticks", properties.eatDurationTicks());
-        properties.usingConvertsTo().ifPresent(converted -> food.add("using_converts_to", context.stackJson(converted)));
+        var remainder = stack.get(DataComponents.USE_REMAINDER);
+        if (remainder != null) food.add("using_converts_to", context.stackJson(remainder.convertInto()));
         JsonArray effects = new JsonArray();
-        for (FoodProperties.PossibleEffect possibleEffect : properties.effects()) {
-            MobEffectInstance instance = possibleEffect.effect();
-            JsonObject effect = new JsonObject();
-            instance.getEffect().unwrapKey().ifPresent(key -> effect.addProperty("effect", key.location().toString()));
-            effect.addProperty("probability", possibleEffect.probability());
-            effect.addProperty("duration_ticks", instance.getDuration());
-            effect.addProperty("amplifier", instance.getAmplifier());
-            effect.addProperty("ambient", instance.isAmbient());
-            effect.addProperty("visible", instance.isVisible());
-            effect.addProperty("show_icon", instance.showIcon());
-            effects.add(effect);
+        var consumable = stack.get(DataComponents.CONSUMABLE);
+        if (consumable != null) {
+            food.addProperty("eat_duration_ticks", consumable.consumeTicks());
+            for (var action : consumable.onConsumeEffects()) {
+                if (!(action instanceof ApplyStatusEffectsConsumeEffect possibleEffect)) continue;
+                for (MobEffectInstance instance : possibleEffect.effects()) {
+                    JsonObject effect = new JsonObject();
+                    instance.getEffect().unwrapKey().ifPresent(key -> effect.addProperty("effect", key.location().toString()));
+                    effect.addProperty("probability", possibleEffect.probability());
+                    effect.addProperty("duration_ticks", instance.getDuration());
+                    effect.addProperty("amplifier", instance.getAmplifier());
+                    effect.addProperty("ambient", instance.isAmbient());
+                    effect.addProperty("visible", instance.isVisible());
+                    effect.addProperty("show_icon", instance.showIcon());
+                    effects.add(effect);
+                }
+            }
         }
         food.add("effects", effects);
         json.add("food", food);
@@ -345,10 +389,10 @@ final class RegistryPropertyExtractor {
         if (item instanceof FishingRodItem) types.add("fishing_rod");
         if (item instanceof ShieldItem) types.add("shield");
         if (item instanceof ArmorItem) types.add("armor");
-        if (item instanceof ElytraItem) types.add("elytra");
+        if (stack.has(DataComponents.GLIDER)) types.add("elytra");
         if (item instanceof ProjectileWeaponItem) types.add("projectile_weapon");
         if (item instanceof DiggerItem) types.add("mining_tool");
-        if (item instanceof TieredItem) types.add("tiered");
+        if (item instanceof DiggerItem || item instanceof SwordItem) types.add("tiered");
         if (stack.has(DataComponents.FOOD)) types.add("food");
         if (stack.isDamageableItem()) types.add("damageable");
 
@@ -386,17 +430,6 @@ final class RegistryPropertyExtractor {
             "pickaxe", "axe", "shovel", "hoe", "sword", "bow", "crossbow", "trident",
             "shears", "fishing_rod", "mining_tool", "projectile_weapon"
         ).contains(type);
-    }
-
-    private static JsonArray ingredientItems(Ingredient ingredient) {
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
-        for (ItemStack ingredientStack : ingredient.getItems()) {
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(ingredientStack.getItem());
-            if (id != null) {
-                ids.add(id.toString());
-            }
-        }
-        return strings(ids.stream().sorted().toList());
     }
 
     private static JsonObject attributeModifier(Holder<Attribute> attribute, AttributeModifier modifier) {
@@ -444,22 +477,13 @@ final class RegistryPropertyExtractor {
         return equipped.getValue();
     }
 
-    private static String vanillaTierId(Tier tier) {
-        if (tier == Tiers.WOOD) return "minecraft:wood";
-        if (tier == Tiers.STONE) return "minecraft:stone";
-        if (tier == Tiers.IRON) return "minecraft:iron";
-        if (tier == Tiers.DIAMOND) return "minecraft:diamond";
-        if (tier == Tiers.NETHERITE) return "minecraft:netherite";
-        if (tier == Tiers.GOLD) return "minecraft:gold";
-        return null;
-    }
-
-    private static Integer vanillaTierLevel(Tier tier) {
-        if (tier == Tiers.WOOD || tier == Tiers.GOLD) return 0;
-        if (tier == Tiers.STONE) return 1;
-        if (tier == Tiers.IRON) return 2;
-        if (tier == Tiers.DIAMOND) return 3;
-        if (tier == Tiers.NETHERITE) return 4;
+    private static String vanillaTierId(ToolMaterial tier) {
+        if (tier == ToolMaterial.WOOD) return "minecraft:wood";
+        if (tier == ToolMaterial.STONE) return "minecraft:stone";
+        if (tier == ToolMaterial.IRON) return "minecraft:iron";
+        if (tier == ToolMaterial.DIAMOND) return "minecraft:diamond";
+        if (tier == ToolMaterial.NETHERITE) return "minecraft:netherite";
+        if (tier == ToolMaterial.GOLD) return "minecraft:gold";
         return null;
     }
 

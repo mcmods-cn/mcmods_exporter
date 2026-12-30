@@ -60,7 +60,7 @@ final class RecipeLayoutNormalizer {
         return new NormalizedLayout("unknown", null, "unavailable");
     }
 
-    private static void write(JsonObject target, NormalizedLayout layout) {
+    static void write(JsonObject target, NormalizedLayout layout) {
         target.addProperty("layout_kind", layout.kind());
         if (layout.ordered() == null) {
             target.add("ordered", JsonNull.INSTANCE);

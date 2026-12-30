@@ -5,10 +5,10 @@ architectury {
 dependencies {
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modApi "dev.architectury:architectury:${rootProject.architectury_version}"
-    modCompileOnly "mezz.jei:jei-1.21.1-common-api:${rootProject.jei_version}"
+    modCompileOnly "mezz.jei:jei-${rootProject.minecraft_version}-common-api:${rootProject.jei_version}"
     // Use JEI's real Mojmap slot implementation for headless layout regressions.
     // Only the API above is visible to production code.
-    testImplementation("mezz.jei:jei-1.21.1-neoforge:${rootProject.jei_version}") { transitive = false }
+    testImplementation("mezz.jei:jei-${rootProject.minecraft_version}-neoforge:${rootProject.jei_version}") { transitive = false }
     testImplementation platform("org.junit:junit-bom:5.10.3")
     testImplementation "org.junit.jupiter:junit-jupiter"
 
@@ -34,4 +34,13 @@ tasks.register("verifyJeiBackground", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "cn.mcmod.wiki.exporter.stage.JeiBackgroundPixels"
     if (System.getProperty("os.name").startsWith("Mac")) jvmArgs "-XstartOnFirstThread"
+}
+
+// Run separately so loading vanilla datapack tags cannot leak into isolated unit tests.
+tasks.register("verifyVanillaContracts", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.test.compileClasspath
+    mainClass = "cn.mcmod.wiki.exporter.stage.VanillaContractProbe"
+    args layout.buildDirectory.dir("vanilla-contracts").get().asFile.absolutePath
 }

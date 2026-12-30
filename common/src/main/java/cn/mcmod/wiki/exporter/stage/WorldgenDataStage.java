@@ -617,7 +617,7 @@ public final class WorldgenDataStage implements ExportStage {
         JsonArray biomes = new JsonArray();
         int spawnCount = 0;
         if (context.minecraft().level != null) {
-            Registry<Biome> registry = context.minecraft().level.registryAccess().registryOrThrow(Registries.BIOME);
+            Registry<Biome> registry = context.minecraft().level.registryAccess().lookupOrThrow(Registries.BIOME);
             for (Map.Entry<net.minecraft.resources.ResourceKey<Biome>, Biome> registryEntry : registry.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
                 .toList()) {

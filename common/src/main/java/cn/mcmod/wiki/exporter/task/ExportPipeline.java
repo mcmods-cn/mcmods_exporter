@@ -9,8 +9,6 @@ import cn.mcmod.wiki.exporter.stage.ContentAssociationStage;
 import cn.mcmod.wiki.exporter.stage.EntityModelStage;
 import cn.mcmod.wiki.exporter.stage.EntityRenderStage;
 import cn.mcmod.wiki.exporter.stage.ItemIconStage;
-import cn.mcmod.wiki.exporter.stage.JeiIngredientStage;
-import cn.mcmod.wiki.exporter.stage.JeiRecipeGuiStage;
 import cn.mcmod.wiki.exporter.stage.LanguageStage;
 import cn.mcmod.wiki.exporter.stage.MobEffectIconStage;
 import cn.mcmod.wiki.exporter.stage.RecipeDataStage;
@@ -19,7 +17,6 @@ import cn.mcmod.wiki.exporter.stage.ResourceStage;
 import cn.mcmod.wiki.exporter.stage.TagStage;
 import cn.mcmod.wiki.exporter.stage.TradeDataStage;
 import cn.mcmod.wiki.exporter.stage.WorldgenDataStage;
-import dev.architectury.platform.Platform;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -32,7 +29,6 @@ import java.util.function.Predicate;
 public final class ExportPipeline {
     private static final List<ModuleDefinition> MODULES = List.of(
         module("languages", ignored -> true, ignored -> List.of(new LanguageStage())),
-        module("compatibility", config -> config.profile().includesData(), ignored -> List.of(new CompatibilityStage())),
         module("registries", config -> config.profile().includesData(), ignored -> List.of(new RegistryDataStage())),
         module("associations", config -> config.profile().includesData(), ignored -> List.of(new ContentAssociationStage())),
         module("trades", config -> config.profile().includesData(), ignored -> List.of(new TradeDataStage())),
@@ -47,7 +43,8 @@ public final class ExportPipeline {
         module("block_icons", config -> config.profile().includesImages(), ignored -> List.of(new BlockIconStage())),
         module("effect_icons", config -> config.profile().includesImages(), ignored -> List.of(new MobEffectIconStage())),
         module("jei", ExportPipeline::jeiEnabled, ExportPipeline::jeiStages),
-        module("entity_renders", config -> config.profile().includesImages(), ignored -> List.of(new EntityRenderStage()))
+        module("entity_renders", config -> config.profile().includesImages(), ignored -> List.of(new EntityRenderStage())),
+        module("compatibility", config -> config.profile().includesData(), ignored -> List.of(new CompatibilityStage()))
     );
 
     private ExportPipeline() {
@@ -75,17 +72,12 @@ public final class ExportPipeline {
     }
 
     private static boolean jeiEnabled(ExportConfig config) {
-        return Platform.isModLoaded("jei")
+        return RecipeViewer.current().ready()
             && (config.profile().includesData() || config.profile().includesImages());
     }
 
     private static List<ExportStage> jeiStages(ExportConfig config) {
-        List<ExportStage> stages = new ArrayList<>();
-        stages.add(new JeiIngredientStage(config.profile().includesImages()));
-        if (config.profile().includesImages()) {
-            stages.add(new JeiRecipeGuiStage());
-        }
-        return stages;
+        return RecipeViewer.current().stages(config.profile().includesImages());
     }
 
     private static ModuleDefinition module(

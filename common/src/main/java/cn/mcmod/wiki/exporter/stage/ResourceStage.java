@@ -9,15 +9,22 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemFrameItem;
+import net.minecraft.world.item.equipment.EquipmentAssets;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -52,6 +59,9 @@ public final class ResourceStage implements ExportStage {
     private final Map<String, ExportedResource> exported = new TreeMap<>();
     private final JsonArray files = new JsonArray();
     private final Map<String, Integer> counts = new TreeMap<>();
+    private static final ResourceLocation BLOCK_ATLAS = ResourceLocation.withDefaultNamespace("atlases/blocks.json");
+    private final Map<ResourceLocation, List<ResourceLocation>> spriteSources = new TreeMap<>();
+    private boolean atlasRead;
     private ResourceManager manager;
     private Iterator<Map.Entry<ResourceKey<Block>, Block>> blocks;
     private Iterator<Map.Entry<ResourceKey<Item>, Item>> items;
@@ -98,7 +108,26 @@ public final class ResourceStage implements ExportStage {
             enqueue(asset(id, "blockstates/", ".json"), "registered_block");
             enqueue(asset(id, "models/block/", ".json"), "registered_block_fallback_model");
         } else if (items.hasNext()) {
-            enqueue(asset(items.next().getKey().location(), "models/item/", ".json"), "registered_item");
+            var entry = items.next();
+            ResourceLocation id = entry.getKey().location();
+            enqueue(asset(id, "items/", ".json"), "registered_item_definition");
+            if (entry.getValue() instanceof ItemFrameItem) {
+                enqueue(asset(id, "blockstates/", ".json"), "item_frame_blockstate");
+            }
+            enqueue(asset(id, "models/item/", ".json"), "registered_item");
+            try {
+                var stack = entry.getValue().getDefaultInstance();
+                var model = stack.get(DataComponents.ITEM_MODEL);
+                if (model != null) enqueue(asset(model, "items/", ".json"), "item_model_component");
+                var equipment = stack.get(DataComponents.EQUIPPABLE);
+                if (equipment != null) equipment.assetId().ifPresent(key ->
+                    enqueue(asset(key.location(), "equipment/", ".json"), "equipment_asset"));
+            } catch (Throwable failure) {
+                context.report().error(ID, id, failure);
+            }
+        } else if (!atlasRead) {
+            atlasRead = true;
+            readAtlas(context);
         } else if (entities.hasNext()) {
             enqueueDefaultEntityTexture(context, entities.next());
         } else if (blockEntities.hasNext()) {
@@ -175,13 +204,27 @@ public final class ResourceStage implements ExportStage {
     ) {
         Entity entity = null;
         try {
-            entity = entry.getValue().create(context.minecraft().level);
+            if (entry.getValue() == EntityType.TRADER_LLAMA) {
+                enqueue(asset(EquipmentAssets.TRADER_LLAMA.location(), "equipment/", ".json"), "entity_equipment");
+            }
+            entity = entry.getValue().create(context.minecraft().level, EntitySpawnReason.COMMAND);
             if (entity == null) {
                 return;
             }
-            net.minecraft.client.renderer.entity.EntityRenderer renderer =
-                context.minecraft().getEntityRenderDispatcher().getRenderer(entity);
-            enqueue(renderer.getTextureLocation(entity), "default_entity_texture");
+            var renderer = context.minecraft().getEntityRenderDispatcher().getRenderer(entity);
+            if (entity instanceof LivingEntity living && renderer instanceof LivingEntityRenderer livingRenderer) {
+                var state = (LivingEntityRenderState) livingRenderer.createRenderState();
+                livingRenderer.extractRenderState(living, state, 0.0F);
+                enqueue(livingRenderer.getTextureLocation(state), "default_entity_texture");
+            } else {
+                // Renderers for projectiles, boats and other non-living entities have
+                // no shared getTextureLocation method in the 1.21.4 state pipeline.
+                for (var reference : BlockEntityTextureResolver.rendererTextures(renderer)) {
+                    if (reference.texture().getPath().endsWith(".png") || reference.atlas() != null) {
+                        enqueue(textureFile(reference.texture()), "entity_renderer_texture");
+                    }
+                }
+            }
         } catch (Throwable throwable) {
             context.report().error(ID, entry.getKey().location() + ":entity_texture", throwable);
         } finally {
@@ -222,23 +265,37 @@ public final class ResourceStage implements ExportStage {
     ) {
         String path = source.getPath().toLowerCase(Locale.ROOT);
         try {
+            if (source.equals(BLOCK_ATLAS)) return; // Dependencies are selected by sprite, never by directory.
             if (path.endsWith(".json")) {
                 try (Reader reader = Files.newBufferedReader(copied, StandardCharsets.UTF_8)) {
                     JsonElement json = JsonParser.parseReader(reader);
-                    scanJson(json, null, false, source);
+                    if (path.startsWith("equipment/") && json.isJsonObject()) {
+                        scanEquipment(json.getAsJsonObject());
+                    } else {
+                        scanJson(json, null, false, source);
+                    }
                 }
             } else if (path.endsWith(".obj")) {
                 for (String line : Files.readAllLines(copied, StandardCharsets.UTF_8)) {
                     String trimmed = line.trim();
-                    if (trimmed.startsWith("mtllib ")) {
-                        enqueueRelativeFile(source, trimmed.substring(7).trim(), "obj_material");
+                    if (trimmed.startsWith("mtllib")) {
+                        for (String file : trimmed.substring(6).trim().split("\\s+")) {
+                            if (file.startsWith("#")) break;
+                            enqueueRelativeFile(source, file, "obj_material");
+                        }
                     }
                 }
             } else if (path.endsWith(".mtl")) {
                 for (String line : Files.readAllLines(copied, StandardCharsets.UTF_8)) {
                     String trimmed = line.trim();
-                    if (trimmed.toLowerCase(Locale.ROOT).startsWith("map_kd ")) {
-                        enqueueRelativeFile(source, trimmed.substring(7).trim(), "material_texture");
+                    String[] words = trimmed.split("\\s+");
+                    String key = words[0].toLowerCase(Locale.ROOT);
+                    if (words.length > 1 && (key.startsWith("map_") || Set.of("bump", "disp", "norm", "decal").contains(key))) {
+                        String file = words[words.length - 1];
+                        if (!file.startsWith("#")) {
+                            enqueueRelativeFile(source, file, "material_texture");
+                            enqueueTexture(file, "", source.getNamespace(), "material_texture");
+                        }
                     }
                 }
             }
@@ -250,6 +307,100 @@ public final class ResourceStage implements ExportStage {
             if (manager.getResource(metadata).isPresent()) {
                 enqueue(metadata, "texture_metadata");
             }
+        }
+    }
+
+    /** Generated sprites such as armor trims have no PNG under their sprite ID.
+     * Read the pack stack and retain only the sources needed by referenced sprites. */
+    private void readAtlas(ExportContext context) {
+        for (Resource resource : manager.getResourceStack(BLOCK_ATLAS)) {
+            try (Reader reader = resource.openAsReader()) {
+                for (JsonElement element : JsonParser.parseReader(reader).getAsJsonObject().getAsJsonArray("sources")) {
+                    JsonObject source = element.getAsJsonObject();
+                    String type = source.get("type").getAsString();
+                    if (type.startsWith("minecraft:")) type = type.substring(10);
+                    if ("paletted_permutations".equals(type)) {
+                        var palette = ResourceLocation.parse(source.get("palette_key").getAsString());
+                        String separator = source.has("separator") ? source.get("separator").getAsString() : "_";
+                        for (JsonElement texture : source.getAsJsonArray("textures")) {
+                            ResourceLocation base = ResourceLocation.parse(texture.getAsString());
+                            source.getAsJsonObject("permutations").entrySet().forEach(color ->
+                                spriteSources.put(base.withSuffix(separator + color.getKey()), List.of(
+                                    base, palette, ResourceLocation.parse(color.getValue().getAsString()))));
+                        }
+                    } else if ("single".equals(type) && source.has("sprite")) {
+                        spriteSources.put(ResourceLocation.parse(source.get("sprite").getAsString()),
+                            List.of(ResourceLocation.parse(source.get("resource").getAsString())));
+                    } else if ("unstitch".equals(type)) {
+                        var image = ResourceLocation.parse(source.get("resource").getAsString());
+                        source.getAsJsonArray("regions").forEach(region -> spriteSources.put(
+                            ResourceLocation.parse(region.getAsJsonObject().get("sprite").getAsString()), List.of(image)));
+                    }
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, BLOCK_ATLAS, failure);
+            }
+        }
+    }
+
+    private void scanEquipment(JsonObject json) {
+        if (!json.has("layers")) return;
+        json.getAsJsonObject("layers").entrySet().forEach(layer -> {
+            for (JsonElement element : layer.getValue().getAsJsonArray()) {
+                JsonObject value = element.getAsJsonObject();
+                if (value.has("texture")) {
+                    enqueueTexture(value.get("texture").getAsString(), "entity/equipment/" + layer.getKey() + "/",
+                        "minecraft", "equipment_texture");
+                }
+            }
+        });
+    }
+
+    private void enqueueTexture(String name, String prefix, String namespace, String reason) {
+        ResourceLocation id = parseLocation(name, namespace);
+        if (id != null) enqueue(textureFile(id.withPrefix(prefix)), reason);
+    }
+
+    private void scanSpecial(JsonObject model) {
+        if (!model.has("type") || !model.get("type").isJsonPrimitive()) return;
+        String type = model.get("type").getAsString();
+        if (type.startsWith("minecraft:")) type = type.substring(10);
+        switch (type) {
+            case "chest", "bed", "shulker_box", "standing_sign", "hanging_sign" -> {
+                if (model.has("texture")) {
+                    String folder = switch (type) {
+                        case "shulker_box" -> "shulker";
+                        case "standing_sign" -> "signs";
+                        case "hanging_sign" -> "signs/hanging";
+                        default -> type;
+                    };
+                    enqueueTexture(model.get("texture").getAsString(), "entity/" + folder + "/", "minecraft", "special_texture");
+                }
+            }
+            case "head" -> {
+                if (!model.has("kind")) return;
+                String texture = switch (model.get("kind").getAsString()) {
+                    case "skeleton" -> "skeleton/skeleton";
+                    case "wither_skeleton" -> "skeleton/wither_skeleton";
+                    case "zombie" -> "zombie/zombie";
+                    case "creeper" -> "creeper/creeper";
+                    case "piglin" -> "piglin/piglin";
+                    case "dragon" -> "enderdragon/dragon";
+                    default -> null;
+                };
+                if (texture != null) enqueueTexture(texture, "entity/", "minecraft", "special_texture");
+            }
+            case "decorated_pot" -> {
+                enqueueTexture("decorated_pot_base", "entity/decorated_pot/", "minecraft", "special_texture");
+                enqueueTexture("decorated_pot_side", "entity/decorated_pot/", "minecraft", "special_texture");
+            }
+            case "shield" -> {
+                enqueueTexture("shield_base", "entity/", "minecraft", "special_texture");
+                enqueueTexture("shield_base_nopattern", "entity/", "minecraft", "special_texture");
+            }
+            case "conduit" -> enqueueTexture("conduit/base", "entity/", "minecraft", "special_texture");
+            case "banner" -> enqueueTexture("banner_base", "entity/", "minecraft", "special_texture");
+            case "trident" -> enqueueTexture("trident", "entity/", "minecraft", "special_texture");
         }
     }
 
@@ -267,6 +418,7 @@ public final class ResourceStage implements ExportStage {
             return;
         }
         if (element.isJsonObject()) {
+            if (source.getPath().startsWith("items/")) scanSpecial(element.getAsJsonObject());
             element.getAsJsonObject().entrySet().forEach(entry -> scanJson(
                 entry.getValue(),
                 entry.getKey(),
@@ -283,12 +435,18 @@ public final class ResourceStage implements ExportStage {
             return;
         }
         String normalizedKey = key == null ? "" : key.toLowerCase(Locale.ROOT);
+        // Unqualified JSON resource locations use Minecraft's default namespace.
+        // Some custom loaders also resolve against the source pack.
+        if (!value.contains(":") && !source.getNamespace().equals("minecraft")
+            && (inTextures || Set.of("model", "models", "base", "parent", "texture").contains(normalizedKey))) {
+            scanJson(new com.google.gson.JsonPrimitive("minecraft:" + value), key, inTextures, source);
+        }
         if (normalizedKey.equals("parent")) {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null && !id.getPath().equals("builtin/generated") && !id.getPath().equals("builtin/entity")) {
                 enqueue(modelFile(id), "parent_model");
             }
-        } else if (normalizedKey.equals("model")) {
+        } else if (normalizedKey.equals("model") || normalizedKey.equals("base") || normalizedKey.equals("models")) {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null) {
                 enqueue(modelOrCustomFile(id), "referenced_model");
@@ -297,6 +455,11 @@ public final class ResourceStage implements ExportStage {
             ResourceLocation id = parseLocation(value, source.getNamespace());
             if (id != null) {
                 enqueue(textureFile(id), "model_texture");
+                List<ResourceLocation> sources = spriteSources.get(id);
+                if (sources != null) {
+                    enqueue(BLOCK_ATLAS, "generated_sprite_atlas");
+                    sources.forEach(sprite -> enqueue(textureFile(sprite), "generated_sprite_source"));
+                }
             }
         }
         if (value.endsWith(".obj") || value.endsWith(".mtl") || value.endsWith(".png")) {
@@ -320,8 +483,11 @@ public final class ResourceStage implements ExportStage {
             String parent = source.getPath().contains("/")
                 ? source.getPath().substring(0, source.getPath().lastIndexOf('/') + 1)
                 : "";
-            explicit = ResourceLocation.fromNamespaceAndPath(source.getNamespace(), parent + explicit.getPath());
+            String relative = Path.of(parent).resolve(explicit.getPath()).normalize().toString().replace('\\', '/');
+            if (relative.startsWith("../") || relative.startsWith("/")) return;
+            explicit = ResourceLocation.fromNamespaceAndPath(source.getNamespace(), relative);
         }
+        enqueue(explicit, reason);
         enqueue(normalizeExplicitFile(explicit), reason);
     }
 
@@ -376,14 +542,15 @@ public final class ResourceStage implements ExportStage {
     }
 
     private void enqueue(ResourceLocation id, String reason) {
-        if (id != null && queued.add(id.toString())) {
+        if (id != null && !id.getPath().startsWith("/") && !id.getPath().contains("../")
+            && queued.add(id.toString())) {
             pending.addLast(new PendingResource(id, reason));
         }
     }
 
     private static String kind(String path) {
         if (path.startsWith("blockstates/")) return "blockstate";
-        if (path.startsWith("models/") && path.endsWith(".json")) return "model";
+        if ((path.startsWith("models/") || path.startsWith("items/")) && path.endsWith(".json")) return "model";
         if (path.endsWith(".obj")) return "obj";
         if (path.endsWith(".mtl")) return "material";
         if (path.endsWith(".png")) return "texture";

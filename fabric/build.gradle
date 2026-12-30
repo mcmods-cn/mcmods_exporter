@@ -15,13 +15,36 @@ configurations {
     developmentFabric.extendsFrom common
 }
 
+repositories {
+    maven {
+        url "https://maven.shedaniel.me/"
+        content {
+            includeGroup "me.shedaniel"
+            includeGroup "me.shedaniel.cloth"
+        }
+    }
+}
+
 dependencies {
+    // JEI has no Fabric release for 1.21.4. Use REI's public widget API when installed.
+    modCompileOnly("me.shedaniel:RoughlyEnoughItems-fabric:18.0.815") { transitive = false }
+    compileOnly "me.shedaniel.cloth:basic-math:0.6.1"
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modApi "net.fabricmc.fabric-api:fabric-api:${rootProject.fabric_api_version}"
     modApi "dev.architectury:architectury-fabric:${rootProject.architectury_version}"
 
+    testImplementation platform("org.junit:junit-bom:5.10.3")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowBundle project(path: ":common", configuration: "transformProductionFabric")
+}
+
+// The optional REI API is needed for adapter tests only, never bundled in the exporter.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+test {
+    useJUnitPlatform()
+    classpath += sourceSets.main.compileClasspath
 }
 
 processResources {
@@ -33,6 +56,11 @@ processResources {
 
 shadowJar {
     configurations = [project.configurations.shadowBundle]
+    // No JEI implementation exists on Fabric 1.21.4. Do not ship unresolvable entrypoints.
+    exclude "cn/mcmod/wiki/exporter/compat/jei/**"
+    exclude "cn/mcmod/wiki/exporter/stage/JeiIngredientBridge*.class"
+    exclude "cn/mcmod/wiki/exporter/stage/JeiIngredientStage*.class"
+    exclude "cn/mcmod/wiki/exporter/stage/JeiRecipeGuiStage*.class"
     archiveClassifier = "dev-shadow"
 }
 

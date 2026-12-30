@@ -10,17 +10,16 @@
   "entrypoints": {
     "client": [
       "cn.mcmod.wiki.exporter.fabric.McModsExporterFabric"
-    ],
-    "jei_mod_plugin": [
-      "cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin"
     ]
   },
   "depends": {
-    "fabricloader": ">=0.16.3",
+    "fabricloader": ">=0.16.14",
     "fabric-api": "*",
-    "minecraft": "~1.21.1",
+    "minecraft": "1.21.4",
     "java": ">=21",
-    "architectury": ">=13.0.8",
-    "jei": ">=19.21"
+    "architectury": ">=15.0.3"
+  },
+  "suggests": {
+    "roughlyenoughitems": ">=18.0.815"
   }
 }

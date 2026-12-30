@@ -92,6 +92,49 @@ class ResourceStageTest {
     }
 
     @Test
+    void followsDefinitionsAcrossConditionalCompositeSpecialAndMaterialFiles(@TempDir Path directory) throws IOException {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        Path pack = directory.resolve("pack");
+        write(pack, "minecraft/items/clock.json", """
+            {"model":{"type":"minecraft:select","cases":[{"when":"gui","model":{"type":"minecraft:composite",
+              "models":[{"type":"minecraft:model","model":"external:item/face"},
+                        {"type":"minecraft:special","base":"external:item/base","model":{"type":"minecraft:bed","texture":"external:red"}}]}}],
+              "fallback":{"type":"minecraft:range_dispatch","entries":[{"threshold":0,
+                "model":{"type":"minecraft:condition","on_true":{"model":"external:item/hand"},
+                         "on_false":{"model":"external:item/other"}}}]}}}
+            """);
+        write(pack, "external/models/item/face.json", """
+            {"parent":"external:item/parent","textures":{"layer0":"external:item/dial"}}
+            """);
+        write(pack, "external/models/item/hand.json", """
+            {"loader":"neoforge:obj","model":"external:models/item/hand.obj"}
+            """);
+        for (String model : List.of("other", "parent", "base")) write(pack, "external/models/item/" + model + ".json", "{}");
+        write(pack, "external/models/item/hand.obj", "mtllib hand.mtl");
+        write(pack, "external/models/item/hand.mtl", "map_Kd -clamp on ../../textures/item/hand.png\nmap_Ks external:item/glint");
+        for (String name : List.of("item/hand", "item/dial", "item/glint", "entity/bed/red")) {
+            write(pack, "external/textures/" + name + ".png", name);
+        }
+        write(pack, "external/textures/orphan.png", "unreferenced");
+        Path output = directory.resolve("export");
+        try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(packResources(pack)))) {
+            var context = new ExportContext(null, ExportConfig.fromSystemProperties(directory, false, "minecraft", ExportProfile.DATA),
+                output, new ExportReport());
+            var stage = new ResourceStage();
+            stage.prepare(context, manager);
+            while (stage.step(context) == StageResult.MORE_WORK) {
+                // Drain the same incremental queue as an export job.
+            }
+        }
+        var index = JsonParser.parseString(Files.readString(output.resolve("resources/index.json"))).getAsJsonObject();
+        assertEquals(12, index.get("asset_count").getAsInt());
+        assertEquals(11, index.get("dependency_count").getAsInt());
+        assertTrue(Files.exists(output.resolve("assets/external/textures/item/hand.png")));
+        assertFalse(Files.exists(output.resolve("assets/external/textures/orphan.png")));
+    }
+
+    @Test
     void isolatesPackLookupFailuresAndPublishesOnlyFullyCopiedResources(@TempDir Path directory) throws IOException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

@@ -135,7 +135,7 @@ public final class ContentAssociationStage extends OnceStage {
                         continue;
                     }
                     JsonObject blockJson = baseId(block.id);
-                    Block registeredBlock = BuiltInRegistries.BLOCK.get(block.id);
+                    Block registeredBlock = BuiltInRegistries.BLOCK.getValue(block.id);
                     if (registeredBlock != null) {
                         blockJson.add("names", context.names(registeredBlock.getDescriptionId()));
                         if (registeredBlock.asItem() != Items.AIR) {

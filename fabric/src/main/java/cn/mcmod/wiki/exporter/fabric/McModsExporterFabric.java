@@ -3,6 +3,9 @@ package cn.mcmod.wiki.exporter.fabric;
 import cn.mcmod.wiki.exporter.ExportBootstrap;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
+import cn.mcmod.wiki.exporter.task.RecipeViewer;
+import cn.mcmod.wiki.exporter.stage.ReiRecipeViewer;
+import net.fabricmc.loader.api.FabricLoader;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
@@ -14,6 +17,9 @@ import net.minecraft.network.chat.Component;
 public final class McModsExporterFabric implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        if (FabricLoader.getInstance().isModLoaded("roughlyenoughitems")) {
+            RecipeViewer.install(new ReiRecipeViewer());
+        }
         ClientTickEvents.END_CLIENT_TICK.register(ExportBootstrap::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ExportCoordinator.get().clientStopping());
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(

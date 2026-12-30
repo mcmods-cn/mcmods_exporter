@@ -16,8 +16,8 @@ from jsonschema.exceptions import ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = {
-    "jei-categories-v7": ("jei-categories.schema.json", "JeiRecipeGuiStage.java", "recipes/jei/categories.json", None),
-    "jei-categories-v7-templates-only": ("jei-categories.schema.json", "JeiRecipeGuiStage.java", None, None),
+    "jei-categories-v7": ("jei-categories.schema.json", "RecipeLayoutStage.java", "recipes/jei/categories.json", None),
+    "jei-categories-v7-templates-only": ("jei-categories.schema.json", "RecipeLayoutStage.java", None, None),
     "advancements-v2": ("advancements.schema.json", "AdvancementStage.java", "advancements/advancements.json", None),
     "worldgen-data-files-v1": ("worldgen.schema.json", "WorldgenDataStage.java", "worldgen/data_files.json", "files"),
     "natural-generation-v2": ("worldgen.schema.json", "WorldgenDataStage.java", "worldgen/natural_generation.json", "naturalGeneration"),
@@ -111,6 +111,7 @@ def validate_capabilities(manifest, capabilities):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export-root", type=Path, help="Unmodified, unpacked all-profile game export (no synthetic fallback)")
+    parser.add_argument("--vanilla-probe", type=Path, help="Output directory from :common:verifyVanillaContracts")
     parser.add_argument("--expected-exporter-version", help="Producer version from the archive's provenance (defaults to the current build)")
     args = parser.parse_args()
     export_root = args.export_root.resolve() if args.export_root else None
@@ -129,12 +130,32 @@ def main():
         except Exception as error:
             observations.append({"test": name, "status": "FAIL", "reason": type(error).__name__})
 
-    def fabric_jei_entrypoint_registered():
-        metadata = load(ROOT / "fabric/src/main/resources/fabric.mod.json")
-        plugins = metadata["entrypoints"].get("jei_mod_plugin", [])
-        require(plugins.count("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin") == 1, "Fabric must register exactly one exporter JEI runtime plugin")
+    def loader_viewer_contracts():
+        import tomllib
+        fabric = load(ROOT / "fabric/src/main/resources/fabric.mod.json")
+        neo = tomllib.loads((ROOT / "neoforge/src/main/resources/META-INF/neoforge.mods.toml").read_text(encoding="utf-8"))
+        dependencies = {d["modId"]: d for d in neo["dependencies"]["mcmods_exporter"]}
+        require(dependencies["jei"]["type"] == "required" and dependencies["jei"]["versionRange"] == "[20.0.0.4,)",
+                "NeoForge must require the inspected JEI API")
+        require(fabric["depends"]["minecraft"] == "1.21.4" and dependencies["minecraft"]["versionRange"] == "[1.21.4,1.21.5)",
+                "Binary must target Minecraft 1.21.4")
+        require("jei" not in fabric["depends"] and "jei_mod_plugin" not in fabric["entrypoints"]
+                and "roughlyenoughitems" in fabric["suggests"], "Fabric must load without the unpublished JEI build")
 
-    record("fabric:exporter-jei-runtime-entrypoint", fabric_jei_entrypoint_registered)
+    record("loaders:viewer-and-minecraft-versions", loader_viewer_contracts)
+
+    def all_writer_versions():
+        versions = set()
+        for path in (ROOT / "schema").glob("*.schema.json"):
+            versions.update(re.findall(r'"const"\s*:\s*"(mcmods-[a-z-]+/v\d+)"', path.read_text(encoding="utf-8")))
+        # The localized advancement companion was already a separate v1 writer in 0.10.2.
+        versions.add("mcmods-advancements-localized/v1")
+        actual = set()
+        for path in (ROOT / "common/src/main/java").rglob("*.java"):
+            actual.update(re.findall(r'"(mcmods-[a-z-]+/v\d+)"', path.read_text(encoding="utf-8")))
+        require(actual == versions, f"Runtime/schema version mismatch: {sorted(actual ^ versions)}")
+
+    record("contract:every-current-writer-version", all_writer_versions)
 
     for path in sorted((ROOT / "schema").rglob("*.schema.json")):
         record("schema:" + path.name, lambda: Draft202012Validator.check_schema(load(path)))
@@ -331,6 +352,31 @@ def main():
 
     record("recipes:component-patch-and-explicit-ordering", component_and_ordering)
 
+    if args.vanilla_probe:
+        probe = args.vanilla_probe.resolve()
+
+        def check_probe(filename, schema, records, count):
+            document = export_document(probe, filename)
+            Draft202012Validator(load(ROOT / "schema" / (schema + ".schema.json"))).validate(document)
+            rows = document[records]
+            require(len(rows) == document[count] > 1000, "Incomplete vanilla probe output")
+            require(len({row["id"] for row in rows}) == len(rows), "Duplicate vanilla probe ID")
+            if schema == "recipes":
+                for row in rows:
+                    check_ordering(row)
+                    require(row["serializer"] == row["recipe_data"]["type"], "Serializer mismatch")
+            if schema == "resources":
+                for row in rows:
+                    path = resolve_export_file(probe, row["path"])
+                    require(path.stat().st_size == row["size_bytes"], "Missing or incomplete asset")
+
+        for filename, schema, records, count in (
+            ("items.json", "registry", "entries", "count"),
+            ("recipes.json", "recipes", "recipes", "count"),
+            ("resources/index.json", "resources", "files", "asset_count"),
+        ):
+            record("vanilla-probe:" + filename, lambda: check_probe(filename, schema, records, count))
+
     if export_root:
         def check_index(relative, schema):
             document = export_document(export_root, relative)
@@ -416,7 +462,7 @@ def main():
 
         def actual_complete_supported_export():
             manifest = export_document(export_root, "manifest.json")
-            require(manifest["minecraft_version"] == "1.21.1", "Sample requires this repository's supported Minecraft version")
+            require(manifest["minecraft_version"] == "1.21.4", "Sample requires this repository's supported Minecraft version")
             require(manifest["loader"] in ["fabric", "neoforge"], "Sample requires a currently supported loader")
             require(manifest["status"] == "complete" and manifest["error_count"] == 0, "Game export is incomplete or contains exporter errors; inspect original game evidence")
             require(manifest["configuration"]["profile"] == "all", "Full contract validation requires the all profile")
@@ -427,7 +473,7 @@ def main():
             require(manifest["exporter_version"] == expected_version, "Manifest exporter version differs from the expected producer version")
 
         record("manifest:actual-game-complete-supported-all-profile", actual_complete_supported_export)
-    print(json.dumps({"sample_kind": "actual-game-and-synthetic" if args.export_root else "synthetic-contract-only", "results": observations}, ensure_ascii=False, indent=2))
+    print(json.dumps({"sample_kind": "actual-game-and-synthetic" if args.export_root else "vanilla-probe-and-synthetic" if args.vanilla_probe else "synthetic-contract-only", "results": observations}, ensure_ascii=False, indent=2))
     return int(any(row["status"] != "PASS" for row in observations))
 
 

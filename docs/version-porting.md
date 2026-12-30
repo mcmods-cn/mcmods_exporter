@@ -1,8 +1,8 @@
 # Minecraft 多版本适配约束
 
-Minecraft Mod 的二进制不能跨大版本通用，因此每个 Minecraft 版本必须单独构建 JAR；“兼容低版本”指不同版本构建保持同一导出格式，而不是把 1.21.1 JAR 强行放进旧版本。ZIP 内 `compatibility/capabilities.json` 会告诉网站每项能力是可用、降级还是不可用。
+Minecraft Mod 的二进制不能跨大版本通用，因此每个 Minecraft 版本必须单独构建 JAR；“兼容低版本”指不同版本构建保持同一导出格式，而不是把 1.21.4 JAR 强行放进旧版本。ZIP 内 `compatibility/capabilities.json` 会告诉网站每项能力是可用、降级还是不可用。
 
-当前发行目标是 Java 21 上的 Minecraft 1.21.1 Fabric 和 NeoForge。面向其他版本的条目属于移植检查清单。[实际构建与验收范围](contract-validation.md)
+当前发行目标是 Java 21 上的 Minecraft 1.21.4 Fabric 和 NeoForge。面向其他版本的条目属于移植检查清单。[实际构建与验收范围](contract-validation.md)
 
 ## 稳定层与版本层
 
@@ -18,11 +18,11 @@ Minecraft Mod 的二进制不能跨大版本通用，因此每个 Minecraft 版�
 - Fabric/Forge/NeoForge 命令和客户端 tick 生命周期；
 - JEI 公共 API。
 
-配方能量、时间、温度等可选标量使用受限反射。村民交易通过 1.21.1 可重映射的 `VillagerTrades.ItemListing` 采样。单项采样失败会记录 manifest 错误并继续。资源阶段按依赖闭包工作，新加载器所用的模型与贴图引用应进入这条闭包。
+配方能量、时间、温度等可选标量使用受限反射。村民交易通过 1.21.4 可重映射的 `VillagerTrades.ItemListing` 采样。单项采样失败会记录 manifest 错误并继续。资源阶段按依赖闭包工作，新加载器所用的模型与贴图引用应进入这条闭包。
 
 ## JEI 降级规则
 
-JEI 是强制客户端依赖。当前 1.21.1 构建要求 JEI 19.21+；1.20.1 构建要求 JEI 15.20+。其他 Minecraft 构建应强制依赖该版本实际可用的 JEI，而不是照搬新版本号。旧 JEI API 若没有 `getRegistryName`、Recipe Catalyst lookup、可绘制布局或空槽 override，则对应版本构建必须：
+1.21.4 的 NeoForge 构建依赖 JEI 20.0.0.4。该版 JEI 没有 Fabric 发布物。Fabric 在检测到 REI 18.0.815 时以其工作站、显示与组件填充相同协议。没有查看器时，单人世界的注册配方仍然来自服务端完整配方表。移植到其他版本时应遵守以下要求。
 
 1. 保留原版/模组 RecipeManager 配方数据；
 2. 能取得的 JEI 能力正常导出；

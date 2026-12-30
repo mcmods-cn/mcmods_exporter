@@ -57,7 +57,7 @@ predicates/
 item_modifiers/
 ```
 
-本分支针对 Minecraft 1.21.1 读取单数目录：
+本分支针对 Minecraft 1.21.4 读取单数目录：
 
 ```text
 loot_table/

@@ -38,6 +38,12 @@ class JeiLayoutRuntimeTest {
     }
 
     @Test
+    void mapsEveryJei20RoleToAV0102SlotIdentity() {
+        assertEquals(List.of("input", "output", "catalyst", "render_only"),
+            java.util.Arrays.stream(RecipeIngredientRole.values()).map(JeiRecipeGuiStage::wireRole).toList());
+    }
+
+    @Test
     void clearsPreexistingCategoryOverrideButKeepsOriginalAlternatives() {
         var original = TypedIngredient.<String>createUnvalidated(() -> String.class, "original");
         var override = TypedIngredient.<String>createUnvalidated(() -> String.class, "override");
@@ -51,7 +57,7 @@ class JeiLayoutRuntimeTest {
             });
         Internal.setRuntime(runtime);
         try {
-            slot.createDisplayOverrides().addTypedIngredient(override);
+            slot.createDisplayOverrides().addTypedIngredients(List.of(override));
             assertEquals("override", slot.getDisplayedIngredient().orElseThrow().getIngredient());
             JeiRecipeGuiStage.suppressIngredient(slot);
             assertTrue(slot.getDisplayedIngredient().isEmpty());

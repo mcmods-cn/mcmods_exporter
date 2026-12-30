@@ -8,6 +8,7 @@ import cn.mcmod.wiki.exporter.util.ExportPaths;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 
@@ -41,7 +42,7 @@ public final class EntityRenderStage implements ExportStage {
         Entry entry = entries.get(index++);
         Entity entity = null;
         try {
-            entity = entry.type.create(context.minecraft().level);
+            entity = entry.type.create(context.minecraft().level, EntitySpawnReason.COMMAND);
             if (entity instanceof LivingEntity living) {
                 for (int size : context.config().imageSizes()) {
                     OffscreenRenderer.renderEntity(

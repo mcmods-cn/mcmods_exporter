@@ -11,6 +11,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.ChestModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.LightTexture;
@@ -115,7 +116,7 @@ public final class BlockEntityModelStage implements ExportStage {
                     context,
                     entry.id,
                     "single",
-                    ChestRenderer.createSingleBodyLayer(),
+                    ChestModel.createSingleBodyLayer(),
                     textures
                 ));
                 json.addProperty("model_source", "minecraft_chest_layer");
@@ -124,21 +125,21 @@ public final class BlockEntityModelStage implements ExportStage {
                     context,
                     entry.id,
                     "single",
-                    ChestRenderer.createSingleBodyLayer(),
+                    ChestModel.createSingleBodyLayer(),
                     textures
                 ));
                 variants.add(captureLayerVariant(
                     context,
                     entry.id,
                     "left",
-                    ChestRenderer.createDoubleBodyLeftLayer(),
+                    ChestModel.createDoubleBodyLeftLayer(),
                     textures
                 ));
                 variants.add(captureLayerVariant(
                     context,
                     entry.id,
                     "right",
-                    ChestRenderer.createDoubleBodyRightLayer(),
+                    ChestModel.createDoubleBodyRightLayer(),
                     textures
                 ));
                 json.addProperty("model_source", "minecraft_chest_layer");

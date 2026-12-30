@@ -10,6 +10,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.VillagerTrades;
 import net.minecraft.world.item.ItemStack;
@@ -36,7 +37,7 @@ public final class TradeDataStage extends OnceStage {
     protected void run(ExportContext context) throws Exception {
         JsonArray professions = new JsonArray();
         var trades = VillagerTrades.TRADES;
-        Entity trader = context.minecraft().level == null ? null : EntityType.VILLAGER.create(context.minecraft().level);
+        Entity trader = context.minecraft().level == null ? null : EntityType.VILLAGER.create(context.minecraft().level, EntitySpawnReason.COMMAND);
         try {
             BuiltInRegistries.VILLAGER_PROFESSION.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
@@ -69,7 +70,7 @@ public final class TradeDataStage extends OnceStage {
         root.addProperty("sampling_note", "Code-registered ItemListing implementations expose generated offers, not their original random ranges; one deterministic sample is stored per listing.");
         root.addProperty("profession_count", professions.size());
         root.add("professions", professions);
-        Entity wanderingTrader = context.minecraft().level == null ? null : EntityType.WANDERING_TRADER.create(context.minecraft().level);
+        Entity wanderingTrader = context.minecraft().level == null ? null : EntityType.WANDERING_TRADER.create(context.minecraft().level, EntitySpawnReason.COMMAND);
         try {
             JsonArray wandering = sampleLevels(
                 context,

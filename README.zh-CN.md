@@ -2,7 +2,7 @@
 
 这是一个为百科网站批量建档准备数据的客户端 Mod。它在游戏内把运行时对象整理为稳定、精简的数据结构，并把当前生效资源和真实客户端渲染结果打包成 ZIP，避免上传后再反编译 Mod、猜测资源覆盖关系或重复做格式转换。
 
-当前构建支持 Minecraft 1.21.1、Java 21、Fabric 与 NeoForge。Fabric 需要 Fabric API，两端都需要 Architectury API 13.0.8+ 和 JEI 19.21+。JEI 提供真实配方类别布局、非物品 Ingredient 和类别级 Recipe Catalyst。[构建版本](gradle.properties) · [构建与验证方法](docs/contract-validation.md)
+当前构建支持 Minecraft 1.21.4、Java 21、Fabric 与 NeoForge。两端都需要 Architectury API 15.0.3。NeoForge 使用 JEI 20.0.0.4。Fabric 需要 Fabric API，如需查看器导出请安装 REI 18.0.815 及其依赖。[构建版本](gradle.properties) · [构建与验证方法](docs/contract-validation.md)
 
 ## 已实现的内容
 
@@ -27,7 +27,7 @@
 
 ## 安装和手动导出
 
-1. 将与 Minecraft 1.21.1 及所选加载器匹配的导出器、JEI、Architectury API 放入实例的 `mods/`。Fabric 实例还需 Fabric API。
+1. 将 Minecraft 1.21.4 对应加载器的导出器、Architectury API 和上述依赖放入实例的 `mods/`。
 2. 加载目标 Mod 及需要采集的资源包和数据包。如需其翻译，再启用 i18n 自动汉化更新 Mod。
 3. 进入一个单人世界或服务器，等待配方、进度与标签同步完成。
 4. 执行命令：
@@ -63,7 +63,7 @@
 
 参数说明：
 
-- `auto`：进入世界并建立连接后等待 40 个客户端 tick；选择 JEI 模块时还会等待 JEI runtime 就绪。任务创建失败会按 40 tick 起步的退避重试，最长间隔 1 分钟（按 20 TPS 计算）。任务一旦被接受，后续打包失败或取消保留暂存目录，修复后可手动重试。遇到特殊服务器同步延迟时，可在需要的配方和标签可见后手动导出。
+- `auto`：进入世界并建立连接后等待 40 个客户端 tick；选择 JEI 模块时还会等待已安装的查看器就绪。任务创建失败会按 40 tick 起步的退避重试，最长间隔 1 分钟（按 20 TPS 计算）。任务一旦被接受，后续打包失败或取消保留暂存目录，修复后可手动重试。遇到特殊服务器同步延迟时，可在需要的配方和标签可见后手动导出。
 - `namespaces`：逗号分隔；留空或 `all` 表示全部。
 - `output`：相对路径以游戏目录为基准，也可用绝对路径。
 - `languages`：额外要求输出的语言；导出器还会自动发现目标 Mod 当前资源栈内的全部 `lang/*.json`，`en_us` 总会作为回退语言加入。
@@ -78,7 +78,7 @@
 
 首次运行会生成 `config/mcmods_exporter.properties`，可填写同名配置键。JVM `-D` 参数优先于配置文件。[配置文件与配方过滤规则](docs/recipe-type-export-policy.md)
 
-若要做到完全无人值守，可再使用 Minecraft 1.21.1 的游戏参数：
+若要做到完全无人值守，可再使用 Minecraft 1.21.4 的游戏参数：
 
 ```text
 --quickPlaySingleplayer ExportWorld
@@ -166,7 +166,9 @@ OBJ 是实体在 idle 姿态下的基础 `EntityModel` 静态快照，含顶点�
 
 ## 配方 GUI 策略
 
-`jei_recipe_gui` 阶段通过强制依赖的 JEI 公共 API 获取全部 RecipeType、隐藏配方和类别 drawable。这里严格区分两个 ID：
+单人世界下，`recipes/recipes.json` 使用服务端完整配方表。联机时基础配方只包含能获取真实 ID 的配方，未筛选命名空间的导出还会在 `client_displays` 中保留已解锁的展示。数字展示索引仅在当前连接内有效。
+
+`jei_recipe_gui` 阶段在 NeoForge 使用 JEI 公共 API 读取类别、隐藏配方和工作站。在 Fabric 上，REI 适配器从显示注册表和实际槽位组件取得布局、材料与工作站。它不会补造 JEI 专属配方，因此将布局能力标记为 `degraded`。没有 REI 时标记为 `unavailable`。下列字段沿用 v0.10.2 协议。
 
 - `recipe_type_id`：合成方式/类别 ID，例如某台机器的合成类别；它可以对应多个模板，每个 `template_id` 独占一张背景 PNG；
 - `recipe_id`：某一条具体配方 ID；优先读取 JEI 类别注册名，其次读取原版 Recipe ID，仍不存在时生成本次导出内唯一 ID，因此每个布局都有该字段；
@@ -174,7 +176,7 @@ OBJ 是实体在 idle 姿态下的基础 `EntityModel` 静态快照，含顶点�
 
 `recipes/jei/categories.json` 会按 `recipe_type_id` 导出 JEI 正式注册的 `catalysts`，即使用该类别的工作台、熔炉或模组机器方块；一个类别可以对应多个机器。没有注册 Catalyst 时输出空数组，不根据标题或背景猜测。
 
-每个模板背景取第一次产生该 `template_id` 的配方创建 JEI layout，再给全部槽位设置空显示覆盖后单独渲染，因此不包含输入或输出物品。不同模板即使图片相同也使用不同 PNG。模板只保存完整可容纳槽位的稳定 `slot_id`、角色、`rect` 与 `visual_rect`，具体配方只保存 `template_id` 及 `slot_id → alternatives`；未使用槽位以 `minecraft:air` 明确占位但不计入输入。工作台木棍、木门等配方共享完整 3×3 模板，机械动力合成器等动态容量类别则生成多个模板和对应背景。完整格式见 [`docs/jei-template-export-v1.md`](docs/jei-template-export-v1.md)。
+每个模板背景取第一次产生该 `template_id` 的配方创建查看器布局，清空 JEI 显示覆盖或 REI 槽位材料后单独渲染。第三方类别自行绘制的内容需在实际客户端检查。不同模板即使图片相同也使用不同 PNG。模板只保存完整可容纳槽位的稳定 `slot_id`、角色、`rect` 与 `visual_rect`，具体配方只保存 `template_id` 及 `slot_id → alternatives`；未使用槽位以 `minecraft:air` 明确占位但不计入输入。工作台木棍、木门等配方共享完整 3×3 模板，机械动力合成器等动态容量类别则生成多个模板和对应背景。完整格式见 [`docs/jei-template-export-v1.md`](docs/jei-template-export-v1.md)。
 
 历史包缺少 `ordered` 字段时，可先按[存量排序字段诊断与处置说明](docs/legacy-jei-ordering.md)只读统计。缺失不能推断为 `false`；保留原包，具备原始环境时使用修正版重新导出并通过正常审核形成新修订。
 

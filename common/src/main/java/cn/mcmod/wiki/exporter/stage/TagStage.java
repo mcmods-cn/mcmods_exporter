@@ -5,7 +5,6 @@ import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -55,9 +54,8 @@ public final class TagStage extends OnceStage {
         JsonObject output = new JsonObject();
         output.addProperty("registry", registryId);
         JsonArray tags = new JsonArray();
-        registry.getTags().sorted(Comparator.comparing(pair -> pair.getFirst().location().toString())).forEach(pair -> {
-            TagKey<T> key = pair.getFirst();
-            HolderSet.Named<T> holders = pair.getSecond();
+        registry.getTags().sorted(Comparator.comparing(tag -> tag.key().location().toString())).forEach(holders -> {
+            TagKey<T> key = holders.key();
             JsonObject tag = new JsonObject();
             tag.addProperty("id", key.location().toString());
             JsonArray values = new JsonArray();
