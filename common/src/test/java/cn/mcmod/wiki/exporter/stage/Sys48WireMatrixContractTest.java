@@ -191,6 +191,7 @@ class Sys48WireMatrixContractTest {
         assertEquals("mcmods-jei-categories/v7", index.get("schema_version").getAsString());
         assertEquals(5, index.get("category_count").getAsInt());
         assertEquals(7, index.get("recipe_count").getAsInt());
+        assertEquals(7, index.get("layout_sample_count").getAsInt());
     }
 
     @SuppressWarnings("unchecked")
@@ -225,9 +226,14 @@ class Sys48WireMatrixContractTest {
         }
         allTemplates.put(typeId, templates);allRecipes.put(typeId, recipes);
         JsonObject meta = new JsonObject();meta.addProperty("recipe_type_id", typeId);
+        meta.addProperty("recipe_count", recipes.size());
         ((JsonArray) value(stage, "categoryIndex")).add(meta);
         ((Map<String, JsonObject>) value(stage, "categoryMetadataById")).put(typeId, meta);
-        recipes.forEach(e -> ((JsonArray) valueUnchecked(stage, "recipeIndex")).add(e.deepCopy()));
+        recipes.forEach(e -> {
+            JsonObject summary = e.getAsJsonObject().deepCopy();
+            summary.addProperty("layout_available", true);
+            ((JsonArray) valueUnchecked(stage, "recipeIndex")).add(summary);
+        });
     }
 
     private static Object value(JeiRecipeGuiStage stage, String name) throws Exception {
