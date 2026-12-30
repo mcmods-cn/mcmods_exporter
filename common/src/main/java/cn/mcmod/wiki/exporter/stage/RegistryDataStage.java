@@ -7,24 +7,26 @@ import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.stream.JsonWriter;
-import dev.architectury.platform.Mod;
-import dev.architectury.platform.Platform;
+import me.shedaniel.architectury.platform.Mod;
+import me.shedaniel.architectury.platform.Platform;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.entity.AgableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.MobType;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -38,7 +40,7 @@ import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.Fluid;
@@ -51,6 +53,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
@@ -61,6 +64,7 @@ import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 public final class RegistryDataStage implements ExportStage {
     public static final String ID = "registry_data";
@@ -76,7 +80,7 @@ public final class RegistryDataStage implements ExportStage {
     public void start(ExportContext context) {
         // All access to game objects stays on the client thread. Reuse the full item
         // order for spawn eggs and breeding items even in a namespace-limited export.
-        var items = sortedEntries(Registry.ITEM);
+        List<Map.Entry<ResourceKey<Item>, Item>> items = sortedEntries(Registry.ITEM);
         registries.add(registryDump(context, "items", () -> items, (id, item) -> itemJson(context, id, item)));
         registries.add(registryDump(context, "blocks", () -> sortedEntries(Registry.BLOCK),
             (id, block) -> blockJson(context, id, block)));
@@ -89,11 +93,11 @@ public final class RegistryDataStage implements ExportStage {
         registries.add(registryDump(context, "fluids", () -> sortedEntries(Registry.FLUID),
             (id, fluid) -> fluidJson(context, id, fluid)));
         registries.add(new RegistryDump<>(KEY_MAPPINGS,
-            () -> List.of(context.minecraft().options.keyMappings).stream()
-                .sorted(Comparator.comparing(KeyMapping::getName)).toList(),
+            () -> Arrays.stream(context.minecraft().options.keyMappings)
+                .sorted(Comparator.comparing(KeyMapping::getName)).collect(Collectors.toList()),
             mapping -> keyMappingJson(context, mapping)));
         registries.add(new RegistryDump<>("mods",
-            () -> Platform.getMods().stream().sorted(Comparator.comparing(Mod::getModId)).toList(),
+            () -> Platform.getMods().stream().sorted(Comparator.comparing(Mod::getModId)).collect(Collectors.toList()),
             mod -> modJson(context, mod)));
     }
 
@@ -125,7 +129,7 @@ public final class RegistryDataStage implements ExportStage {
     private static <T> List<Map.Entry<ResourceKey<T>, T>> sortedEntries(Registry<T> registry) {
         return registry.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .toList();
+            .collect(Collectors.toList());
     }
 
     private static <T> RegistryDump<Map.Entry<ResourceKey<T>, T>> registryDump(
@@ -158,7 +162,7 @@ public final class RegistryDataStage implements ExportStage {
         }
         Block block = Block.byItem(item);
         ResourceLocation blockId = Registry.BLOCK.getKey(block);
-        if (blockId != null && block != net.minecraft.world.level.block.Blocks.AIR) {
+        if (blockId != null && block != Blocks.AIR) {
             json.addProperty("block", blockId.toString());
         }
         return json;
@@ -170,7 +174,7 @@ public final class RegistryDataStage implements ExportStage {
         json.addProperty("air", state.isAir());
         json.addProperty("can_occlude", state.canOcclude());
         json.addProperty("render_shape", state.getRenderShape().name().toLowerCase(Locale.ROOT));
-        json.addProperty("has_block_entity", block instanceof EntityBlock);
+        json.addProperty("has_block_entity", BlockPlatform.supports(context, ID, block));
         try {
             RegistryPropertyExtractor.addBlockProperties(json, block, state);
         } catch (RuntimeException throwable) {
@@ -344,16 +348,17 @@ public final class RegistryDataStage implements ExportStage {
 
     private static List<EntityEntry> entityEntries(ExportContext context, List<Map.Entry<ResourceKey<Item>, Item>> items) {
         Map<EntityType<?>, List<ResourceLocation>> spawnEggs = new LinkedHashMap<>();
-        for (var entry : items) {
-            if (entry.getValue() instanceof SpawnEggItem egg) {
+        for (Map.Entry<ResourceKey<Item>, Item> entry : items) {
+            if (entry.getValue() instanceof SpawnEggItem) {
+                SpawnEggItem egg = (SpawnEggItem) entry.getValue();
                 spawnEggs.computeIfAbsent(egg.getType(null), ignored -> new ArrayList<>()).add(entry.getKey().location());
             }
         }
         return sortedEntries(Registry.ENTITY_TYPE).stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .map(entry -> new EntityEntry(entry.getKey().location(), entry.getValue(),
-                spawnEggs.getOrDefault(entry.getValue(), List.of())))
-            .toList();
+                spawnEggs.getOrDefault(entry.getValue(), ImmutableList.of())))
+            .collect(Collectors.toList());
     }
 
     private static void addEntityRuntimeProperties(
@@ -380,11 +385,12 @@ public final class RegistryDataStage implements ExportStage {
             json.addProperty("living", entity instanceof LivingEntity);
             json.addProperty("mob", entity instanceof Mob);
             json.addProperty("animal", entity instanceof Animal);
-            json.addProperty("ageable", entity instanceof AgeableMob);
+            json.addProperty("ageable", entity instanceof AgableMob);
             json.addProperty("tamable", entity instanceof TamableAnimal);
             json.addProperty("hostile", entity instanceof Enemy || type.getCategory() == MobCategory.MONSTER);
             json.addProperty("water_animal", entity instanceof WaterAnimal);
-            if (entity instanceof Animal animal) {
+            if (entity instanceof Animal) {
+                Animal animal = (Animal) entity;
                 JsonArray breedingItems = new JsonArray();
                 items.stream()
                     .filter(itemEntry -> {
@@ -398,7 +404,8 @@ public final class RegistryDataStage implements ExportStage {
                     .forEach(itemEntry -> breedingItems.add(itemEntry.getKey().location().toString()));
                 json.add("breeding_items", breedingItems);
             }
-            if (entity instanceof LivingEntity living) {
+            if (entity instanceof LivingEntity) {
+                LivingEntity living = (LivingEntity) entity;
                 json.addProperty("mob_type", mobTypeName(living));
                 json.addProperty("max_health", living.getMaxHealth());
                 json.addProperty("armor_value", living.getArmorValue());
@@ -435,16 +442,16 @@ public final class RegistryDataStage implements ExportStage {
             context.report().error(ID, id + ":runtime_properties", throwable);
         } finally {
             if (entity != null) {
-                entity.discard();
+                entity.remove();
             }
         }
     }
 
     private static String mobTypeName(LivingEntity living) {
-        if (living.getMobType() == net.minecraft.world.entity.MobType.UNDEAD) return "undead";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.ARTHROPOD) return "arthropod";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.ILLAGER) return "illager";
-        if (living.getMobType() == net.minecraft.world.entity.MobType.WATER) return "water";
+        if (living.getMobType() == MobType.UNDEAD) return "undead";
+        if (living.getMobType() == MobType.ARTHROPOD) return "arthropod";
+        if (living.getMobType() == MobType.ILLAGER) return "illager";
+        if (living.getMobType() == MobType.WATER) return "water";
         return "undefined";
     }
 
@@ -463,14 +470,14 @@ public final class RegistryDataStage implements ExportStage {
 
     private static boolean isRelevantKeyMapping(ExportContext context, String name, String category) {
         if (context.config().namespaces().isEmpty()) {
-            return !keyTranslationMatchesNamespaces(name, List.of("mcmods_exporter"));
+            return !keyTranslationMatchesNamespaces(name, ImmutableList.of("mcmods_exporter"));
         }
         return keyTranslationMatchesNamespaces(name, context.config().namespaces())
             || keyTranslationMatchesNamespaces(category, context.config().namespaces());
     }
 
     private static String firstTranslationKey(ExportContext context, ResourceLocation id) {
-        List<String> candidates = List.of(
+        List<String> candidates = ImmutableList.of(
             "fluid." + id.getNamespace() + "." + id.getPath().replace('/', '.'),
             "block." + id.getNamespace() + "." + id.getPath().replace('/', '.')
         );
@@ -497,7 +504,21 @@ public final class RegistryDataStage implements ExportStage {
         return false;
     }
 
-    private record EntityEntry(ResourceLocation id, EntityType<?> type, List<ResourceLocation> spawnEggs) { }
+    private static final class EntityEntry {
+        private final ResourceLocation id;
+        private final EntityType<?> type;
+        private final List<ResourceLocation> spawnEggs;
+
+        private EntityEntry(ResourceLocation id, EntityType<?> type, List<ResourceLocation> spawnEggs) {
+            this.id = id;
+            this.type = type;
+            this.spawnEggs = spawnEggs;
+        }
+
+        public ResourceLocation id() { return id; }
+        public EntityType<?> type() { return type; }
+        public List<ResourceLocation> spawnEggs() { return spawnEggs; }
+    }
 
     static final class RegistryDump<T> {
         private final String name;

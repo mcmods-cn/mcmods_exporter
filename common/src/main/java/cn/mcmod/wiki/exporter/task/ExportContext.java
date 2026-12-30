@@ -1,25 +1,28 @@
 package cn.mcmod.wiki.exporter.task;
 
 import cn.mcmod.wiki.exporter.config.ExportConfig;
+import cn.mcmod.wiki.exporter.util.ComponentLocalizer;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Registry;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public final class ExportContext {
     private final Minecraft minecraft;
@@ -66,7 +69,7 @@ public final class ExportContext {
         LinkedHashSet<String> merged = new LinkedHashSet<>(languages);
         merged.addAll(discoveredLanguages);
         languages.clear();
-        languages.addAll(merged.stream().sorted().toList());
+        languages.addAll(merged.stream().sorted().collect(Collectors.toList()));
         resolvedTranslations.clear();
     }
 
@@ -88,7 +91,7 @@ public final class ExportContext {
     public JsonObject componentNames(Component component) {
         JsonObject names = new JsonObject();
         for (String language : languages) {
-            names.addProperty(language, cn.mcmod.wiki.exporter.util.ComponentLocalizer.localize(
+            names.addProperty(language, ComponentLocalizer.localize(
                 component,
                 translationsFor(language)
             ));
@@ -97,7 +100,7 @@ public final class ExportContext {
     }
 
     public String localize(Component component, String language) {
-        return cn.mcmod.wiki.exporter.util.ComponentLocalizer.localize(
+        return ComponentLocalizer.localize(
             component,
             translationsFor(language)
         );
@@ -108,11 +111,11 @@ public final class ExportContext {
     }
 
     private Map<String, String> buildTranslationsFor(String language) {
-        Map<String, String> selected = translations.getOrDefault(language, Map.of());
+        Map<String, String> selected = translations.getOrDefault(language, ImmutableMap.of());
         if ("en_us".equals(language)) {
             return selected;
         }
-        Map<String, String> english = translations.getOrDefault("en_us", Map.of());
+        Map<String, String> english = translations.getOrDefault("en_us", ImmutableMap.of());
         if (english.isEmpty()) {
             return selected;
         }

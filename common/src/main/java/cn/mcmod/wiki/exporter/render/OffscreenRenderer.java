@@ -3,7 +3,6 @@ package cn.mcmod.wiki.exporter.render;
 import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ProbabilityText;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -13,6 +12,7 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 
 import java.io.IOException;
@@ -56,7 +56,7 @@ public final class OffscreenRenderer {
         Path output,
         Consumer<PoseStack> renderer
     ) throws Exception {
-        RenderSystem.assertOnRenderThread();
+        RenderSystem.assertThread(RenderSystem::isOnRenderThread);
         Minecraft minecraft = Minecraft.getInstance();
         renderFrame(minecraft.getMainRenderTarget(), minecraft.renderBuffers().bufferSource()::endBatch,
             pixelWidth, pixelHeight, logicalWidth, logicalHeight, output, renderer);
@@ -67,11 +67,17 @@ public final class OffscreenRenderer {
         Path output, Consumer<PoseStack> renderer
     ) throws IOException {
         flush.run();
-        PoseStack modelView = RenderSystem.getModelViewStack();
-        Matrix4f projection = RenderSystem.getProjectionMatrix().copy();
-        var shader = RenderSystem.getShader();
-        int texture = RenderSystem.getShaderTexture(0);
-        float[] color = RenderSystem.getShaderColor().clone();
+        int matrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
+        int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean textured = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+        float[] color = new float[4];
+        GL11.glGetFloatv(GL11.GL_CURRENT_COLOR, color);
+        int[] viewport = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+        float[] clearColor = new float[4];
+        GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, clearColor);
         boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
@@ -84,20 +90,26 @@ public final class OffscreenRenderer {
         int srcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
         int dstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
         int depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
-        TextureTarget target = null;
-        modelView.pushPose();
+        RenderTarget target = null;
+        RenderSystem.matrixMode(GL11.GL_PROJECTION);
+        RenderSystem.pushMatrix();
+        RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+        RenderSystem.pushMatrix();
         try {
             RenderSystem.disableScissor();
             RenderSystem.depthMask(true);
-            target = new TextureTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
+            target = new RenderTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
             target.setClearColor(0, 0, 0, 0);
             target.clear(Minecraft.ON_OSX);
             target.bindWrite(true);
-            RenderSystem.setProjectionMatrix(guiProjection(logicalWidth, logicalHeight));
-            modelView.setIdentity();
-            modelView.translate(0, 0, -11000);
-            RenderSystem.applyModelViewMatrix();
-            RenderSystem.setShaderColor(1, 1, 1, 1);
+            RenderSystem.matrixMode(GL11.GL_PROJECTION);
+            RenderSystem.loadIdentity();
+            RenderSystem.multMatrix(guiProjection(logicalWidth, logicalHeight));
+            RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+            RenderSystem.loadIdentity();
+            RenderSystem.translatef(0, 0, -11000);
+            RenderSystem.enableTexture();
+            RenderSystem.color4f(1, 1, 1, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.enableDepthTest();
@@ -114,14 +126,20 @@ public final class OffscreenRenderer {
                 }
             }
         } finally {
-            modelView.popPose();
-            RenderSystem.applyModelViewMatrix();
-            RenderSystem.setProjectionMatrix(projection);
+            RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+            RenderSystem.popMatrix();
+            RenderSystem.matrixMode(GL11.GL_PROJECTION);
+            RenderSystem.popMatrix();
+            RenderSystem.matrixMode(matrixMode);
             if (target != null) target.destroyBuffers();
-            main.bindWrite(true);
-            RenderSystem.setShader(() -> shader);
-            RenderSystem.setShaderTexture(0, texture);
-            RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
+            main.bindWrite(false);
+            RenderSystem.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            RenderSystem.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+            RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+            RenderSystem.bindTexture(texture);
+            if (textured) RenderSystem.enableTexture(); else RenderSystem.disableTexture();
+            RenderSystem.activeTexture(active);
+            RenderSystem.color4f(color[0], color[1], color[2], color[3]);
             RenderSystem.blendFuncSeparate(src, dst, srcAlpha, dstAlpha);
             if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
             if (depth) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
@@ -134,8 +152,11 @@ public final class OffscreenRenderer {
     }
 
     static Matrix4f guiProjection(int width, int height) {
-        // The 1.18.2 overload takes top before bottom. Only the viewport scales to physical pixels.
-        return Matrix4f.orthographic(0, width, 0, height, 1000, 21000);
+        // 1.16's four-argument matrix has a bottom-left origin. Flip clip-space Y
+        // to get the same orientation as the client's GUI glOrtho(0, width, height, 0, ...).
+        Matrix4f projection = Matrix4f.createScaleMatrix(1, -1, 1);
+        projection.multiply(Matrix4f.orthographic(width, height, 1000, 21000));
+        return projection;
     }
 
     public static List<ProbabilityText.Draw> renderJei(
@@ -158,7 +179,7 @@ public final class OffscreenRenderer {
         // Minecraft's PNG callback ignores a successful short write.
         // Check the framing from the signature without reading image data.
         ByteBuffer header = ByteBuffer.allocate(Long.BYTES + 2 * Integer.BYTES);
-        try (var channel = Files.newByteChannel(file)) {
+        try (SeekableByteChannel channel = Files.newByteChannel(file)) {
             readPngHeader(channel, header, header.capacity());
             if (header.getLong() != PNG_SIGNATURE
                 || header.getInt() != PNG_HEADER_BYTES

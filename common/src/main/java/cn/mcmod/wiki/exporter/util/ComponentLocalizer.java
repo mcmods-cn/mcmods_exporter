@@ -29,13 +29,16 @@ public final class ComponentLocalizer {
     }
 
     private static String localizeContents(Component component, Map<String, String> translations) {
-        if (component instanceof TextComponent literal) {
+        if (component instanceof TextComponent) {
+            TextComponent literal = (TextComponent) component;
             return literal.getText();
         }
-        if (component instanceof KeybindComponent keybind) {
+        if (component instanceof KeybindComponent) {
+            KeybindComponent keybind = (KeybindComponent) component;
             return translations.getOrDefault(keybind.getName(), keybind.getName());
         }
-        if (component instanceof TranslatableComponent translatable) {
+        if (component instanceof TranslatableComponent) {
+            TranslatableComponent translatable = (TranslatableComponent) component;
             String template = translations.get(translatable.getKey());
             if (template == null) {
                 template = translatable.getKey();
@@ -73,7 +76,8 @@ public final class ComponentLocalizer {
             return "%" + (index + 1) + "$s";
         }
         Object argument = arguments[index];
-        if (argument instanceof Component component) {
+        if (argument instanceof Component) {
+            Component component = (Component) argument;
             return localize(component, translations);
         }
         return String.valueOf(argument);

@@ -26,7 +26,7 @@ public enum ExportProfile {
     }
 
     public static ExportProfile parse(String value) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.trim().isEmpty()) {
             return ALL;
         }
         try {

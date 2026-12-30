@@ -5,17 +5,16 @@ import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
+import com.google.common.collect.ImmutableList;
+import com.google.common.io.ByteStreams;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
+import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.gui.drawable.IDrawable;
-import mezz.jei.api.recipe.IFocusGroup;
-import mezz.jei.api.recipe.RecipeType;
+import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.recipe.category.IRecipeCategory;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,16 +24,17 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.StreamSupport;
 
+import static cn.mcmod.wiki.exporter.util.JsonFiles.copyTree;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class Sys48WireMatrixContractTest {
     private static final String RESOURCE = "/audit/sys48-contract-20261115/matrix.json";
-    private static final List<String> KEYS = List.of("mcmods.export.config", "mcmods.export.output",
+    private static final List<String> KEYS = ImmutableList.of("mcmods.export.config", "mcmods.export.output",
         "mcmods.export.languages", "mcmods.export.sizes", "mcmods.export.modules", "mcmods.export.profile",
         "mcmods.export.tickBudgetMs", "mcmods.export.exit", "mcmods.export.recipeTypes.exclude",
         "mcmods.export.recipeTypes.templateOnly");
@@ -74,8 +74,8 @@ class Sys48WireMatrixContractTest {
         Map<String, JeiLayoutTemplateJson.Split> split = new LinkedHashMap<>();
         for (JsonElement element : matrix.getAsJsonArray("vectors")) {
             JsonObject vector = element.getAsJsonObject();
-            JsonArray slots = vector.getAsJsonArray("slots").deepCopy();
-            JeiSlotSemantics.enrich(slots, List.of());
+            JsonArray slots = copyTree(vector.getAsJsonArray("slots"));
+            JeiSlotSemantics.enrich(slots, ImmutableList.of());
             JeiLayoutTemplateJson.Split actual = JeiLayoutTemplateJson.split(slots);
             String id = vector.get("id").getAsString();
             split.put(id, actual);
@@ -142,9 +142,9 @@ class Sys48WireMatrixContractTest {
     @Test
     void realCollectionWriterKeepsTypeScopesAndDeclaredTemplateOnlyBoundary(@TempDir Path game) throws Exception {
         Path configFile = game.resolve("input.properties");
-        Files.writeString(configFile, "mcmods.export.output=output\nmcmods.export.languages=en_us\n"
+        Files.write(configFile, ("mcmods.export.output=output\nmcmods.export.languages=en_us\n"
             + "mcmods.export.recipeTypes.templateOnly=minecraft:anvil\n"
-            + "mcmods.export.recipeTypes.exclude=geometryfixture:excluded\n");
+            + "mcmods.export.recipeTypes.exclude=geometryfixture:excluded\n").getBytes(StandardCharsets.UTF_8));
         System.setProperty("mcmods.export.config", configFile.toString());
         ExportConfig config = ExportConfig.fromSystemProperties(game, false, "geometryfixture", ExportProfile.ALL);
         assertTrue(config.exportsRecipeTypeTemplatesOnly("minecraft:anvil"));
@@ -157,17 +157,16 @@ class Sys48WireMatrixContractTest {
         Map<String, JsonObject> byId = new LinkedHashMap<>();
         matrix.getAsJsonArray("vectors").forEach(e -> byId.put(e.getAsJsonObject().get("id").getAsString(), e.getAsJsonObject()));
         Map<String, String> ids = new LinkedHashMap<>();
-        addBoundary(stage, "minecraft:crafting", List.of(byId.get("stick"), byId.get("door")), false, ids);
-        addBoundary(stage, "geometryfixture:mirror", List.of(byId.get("stick")), false, ids);
-        addBoundary(stage, "geometryfixture:dynamic", List.of(byId.get("dynamic_two"), byId.get("dynamic_five")), false, ids);
-        addBoundary(stage, "minecraft:anvil", List.of(byId.get("anvil")), true, ids);
-        addBoundary(stage, "geometryfixture:semantics", List.of(byId.get("semantics_known"), byId.get("semantics_unknown")), false, ids);
+        addBoundary(stage, "minecraft:crafting", ImmutableList.of(byId.get("stick"), byId.get("door")), false, ids);
+        addBoundary(stage, "geometryfixture:mirror", ImmutableList.of(byId.get("stick")), false, ids);
+        addBoundary(stage, "geometryfixture:dynamic", ImmutableList.of(byId.get("dynamic_two"), byId.get("dynamic_five")), false, ids);
+        addBoundary(stage, "minecraft:anvil", ImmutableList.of(byId.get("anvil")), true, ids);
+        addBoundary(stage, "geometryfixture:semantics", ImmutableList.of(byId.get("semantics_known"), byId.get("semantics_unknown")), false, ids);
         // Deliberately no synthetic runtime/start: this is the valid writer
         // boundary after category selection/rendering, NOT proof of exclusion
         // or renderEntry's templateOnly omission. The real-client fixture owns
         // those missing upstream assertions and all background pixels.
-        Method write = JeiRecipeGuiStage.class.getDeclaredMethod("writeOutputs", ExportContext.class);
-        write.setAccessible(true);write.invoke(stage, context);
+        stage.writeOutputs(context);
         JsonObject crafting = read(context.root().resolve("recipes/jei/templates/minecraft/crafting.json"));
         JsonObject mirror = read(context.root().resolve("recipes/jei/templates/geometryfixture/mirror.json"));
         assertEquals("minecraft:crafting", crafting.get("recipe_type_id").getAsString());
@@ -180,7 +179,7 @@ class Sys48WireMatrixContractTest {
         assertTrue(omitted.get("recipes_omitted").getAsBoolean());
         assertEquals("templates_only", omitted.get("export_mode").getAsString());
         assertEquals(0, omitted.get("count").getAsInt());
-        assertTrue(omitted.getAsJsonArray("recipes").isEmpty());
+        assertTrue(omitted.getAsJsonArray("recipes").size() == 0);
         JsonObject semantics = read(context.root().resolve("recipes/jei/recipes/geometryfixture/semantics.json"));
         assertEquals(2, semantics.get("count").getAsInt());
         assertFalse(semantics.get("recipes_omitted").getAsBoolean());
@@ -197,10 +196,10 @@ class Sys48WireMatrixContractTest {
     @SuppressWarnings("unchecked")
     private static void addBoundary(JeiRecipeGuiStage stage, String typeId, List<JsonObject> vectors,
                                     boolean templatesOnly, Map<String, String> ids) throws Exception {
-        RecipeType<Object> type = new RecipeType<>(new ResourceLocation(typeId), Object.class);
+        ResourceLocation type = new ResourceLocation(typeId);
         BoundaryCategory category = new BoundaryCategory(type);
         Class<?> entryClass = Class.forName(JeiRecipeGuiStage.class.getName() + "$Entry");
-        Constructor<?> constructor = entryClass.getDeclaredConstructors()[0];constructor.setAccessible(true);
+        Constructor<?> constructor = Arrays.stream(entryClass.getDeclaredConstructors()).filter(c -> !c.isSynthetic()).findFirst().get();constructor.setAccessible(true);
         List<Object> entries = (List<Object>) value(stage, "entries");
         entries.add(constructor.newInstance(entries.size(), type,
             new JeiRecipeGuiStage.Category(type, category, null, category.getWidth(), category.getHeight()),
@@ -210,7 +209,7 @@ class Sys48WireMatrixContractTest {
         Map<String, JsonArray> allRecipes = (Map<String, JsonArray>) value(stage, "recipesByCategory");
         LinkedHashMap<String, JsonObject> templates = new LinkedHashMap<>();JsonArray recipes = new JsonArray();
         for (JsonObject vector : vectors) {
-            JsonArray slots = vector.getAsJsonArray("slots").deepCopy();JeiSlotSemantics.enrich(slots, List.of());
+            JsonArray slots = copyTree(vector.getAsJsonArray("slots"));JeiSlotSemantics.enrich(slots, ImmutableList.of());
             JeiLayoutTemplateJson.Split split = JeiLayoutTemplateJson.split(slots);
             ids.put(typeId + "|" + vector.get("id").getAsString(), split.templateId());
             JsonObject template = new JsonObject();template.addProperty("schema_version", "mcmods-jei-layout-template/v2");
@@ -228,7 +227,7 @@ class Sys48WireMatrixContractTest {
         JsonObject meta = new JsonObject();meta.addProperty("recipe_type_id", typeId);
         ((JsonArray) value(stage, "categoryIndex")).add(meta);
         ((Map<String, JsonObject>) value(stage, "categoryMetadataById")).put(typeId, meta);
-        recipes.forEach(e -> ((JsonArray) valueUnchecked(stage, "recipeIndex")).add(e.deepCopy()));
+        recipes.forEach(e -> ((JsonArray) valueUnchecked(stage, "recipeIndex")).add(copyTree(e)));
     }
 
     private static Object value(JeiRecipeGuiStage stage, String name) throws Exception {
@@ -240,13 +239,13 @@ class Sys48WireMatrixContractTest {
     private static JsonObject matrix() throws Exception {
         try (InputStream input = Sys48WireMatrixContractTest.class.getResourceAsStream(RESOURCE)) {
             assertNotNull(input, "new declared matrix is required");
-            return JsonParser.parseString(new String(input.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            return new JsonParser().parse(new String(ByteStreams.toByteArray(input), StandardCharsets.UTF_8)).getAsJsonObject();
         }
     }
-    private static JsonObject read(Path path) throws Exception { return JsonParser.parseString(Files.readString(path)).getAsJsonObject(); }
+    private static JsonObject read(Path path) throws Exception { return new JsonParser().parse(new String(Files.readAllBytes(path), StandardCharsets.UTF_8)).getAsJsonObject(); }
     private static JsonObject binding(JeiLayoutTemplateJson.Split split, String id) {
         return StreamSupport.stream(split.bindings().spliterator(), false).map(JsonElement::getAsJsonObject)
-            .filter(x -> id.equals(x.get("slot_id").getAsString())).findFirst().orElseThrow();
+            .filter(x -> id.equals(x.get("slot_id").getAsString())).findFirst().orElseThrow(IllegalStateException::new);
     }
     private static void assertBinding(JeiLayoutTemplateJson.Split split, String slot, String item, int count, String nbt) {
         JsonObject ingredient = binding(split, slot).getAsJsonArray("alternatives").get(0).getAsJsonObject();
@@ -255,14 +254,17 @@ class Sys48WireMatrixContractTest {
     }
 
     @SuppressWarnings("removal")
-    private record BoundaryCategory(RecipeType<Object> getRecipeType) implements IRecipeCategory<Object> {
-        @Override public Component getTitle() { return new TextComponent("Declared writer boundary, not a running game"); }
-        @Override public ResourceLocation getUid() { return getRecipeType.getUid(); }
+    private static final class BoundaryCategory implements IRecipeCategory<Object> {
+        private final ResourceLocation uid;
+        BoundaryCategory(ResourceLocation uid) { this.uid = uid; }
+        @Override public void setIngredients(Object recipe, IIngredients ingredients) { throw new AssertionError(); }
+        @Override public String getTitle() { return "Writer fixture"; }
+        @Override public ResourceLocation getUid() { return uid; }
         @Override public Class<Object> getRecipeClass() { return Object.class; }
         public int getWidth() { return 180; }
         public int getHeight() { return 90; }
         @Override @SuppressWarnings("removal") public IDrawable getBackground() { throw new AssertionError("real GL fixture required"); }
         @Override public IDrawable getIcon() { throw new AssertionError("real GL fixture required"); }
-        @Override public void setRecipe(IRecipeLayoutBuilder builder, Object recipe, IFocusGroup focuses) { throw new AssertionError("real JEI fixture required"); }
+        @Override public void setRecipe(IRecipeLayout builder, Object recipe, IIngredients ingredients) { throw new AssertionError("real JEI fixture required"); }
     }
 }

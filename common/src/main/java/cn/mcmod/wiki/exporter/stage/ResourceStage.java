@@ -9,6 +9,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -18,7 +22,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
 import java.io.FileNotFoundException;
@@ -38,6 +41,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Copies the transitive client-resource closure for registered content instead
@@ -66,17 +70,17 @@ public final class ResourceStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        var minecraft = context.minecraft();
-        var selectedBlocks = prepare(context, minecraft.getResourceManager());
+        Minecraft minecraft = context.minecraft();
+        List<Map.Entry<ResourceKey<Block>, Block>> selectedBlocks = prepare(context, minecraft.getResourceManager());
         if (minecraft.level != null) {
             entities = matchingEntries(context, Registry.ENTITY_TYPE).iterator();
         }
-        blockEntities = selectedBlocks.stream().filter(entry -> entry.getValue() instanceof EntityBlock).iterator();
+        blockEntities = selectedBlocks.stream().filter(entry -> BlockPlatform.supports(context, ID, entry.getValue())).iterator();
     }
 
     List<Map.Entry<ResourceKey<Block>, Block>> prepare(ExportContext context, ResourceManager manager) {
         this.manager = manager;
-        var selectedBlocks = matchingEntries(context, Registry.BLOCK);
+        List<Map.Entry<ResourceKey<Block>, Block>> selectedBlocks = matchingEntries(context, Registry.BLOCK);
         blocks = selectedBlocks.iterator();
         items = matchingEntries(context, Registry.ITEM).iterator();
         return selectedBlocks;
@@ -86,7 +90,7 @@ public final class ResourceStage implements ExportStage {
         return registry.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .toList();
+            .collect(Collectors.toList());
     }
 
     @Override
@@ -128,7 +132,7 @@ public final class ResourceStage implements ExportStage {
                 return;
             }
             Path target;
-            try (found) {
+            try (Resource closeable = found) {
                 target = ExportPaths.resourceFile(context.root(), "assets", next.id);
                 ExportFiles.copy(target, found::getInputStream);
             }
@@ -183,14 +187,14 @@ public final class ResourceStage implements ExportStage {
             if (entity == null) {
                 return;
             }
-            net.minecraft.client.renderer.entity.EntityRenderer renderer =
+            EntityRenderer renderer =
                 context.minecraft().getEntityRenderDispatcher().getRenderer(entity);
             enqueue(renderer.getTextureLocation(entity), "default_entity_texture");
         } catch (Throwable throwable) {
             context.report().error(ID, entry.getKey().location() + ":entity_texture", throwable);
         } finally {
             if (entity != null) {
-                entity.discard();
+                entity.remove();
             }
         }
     }
@@ -199,14 +203,14 @@ public final class ResourceStage implements ExportStage {
         ExportContext context,
         Map.Entry<ResourceKey<Block>, Block> entry
     ) {
-        EntityBlock block = (EntityBlock) entry.getValue();
+        Block block = entry.getValue();
         try {
-            BlockEntity blockEntity = block.newBlockEntity(net.minecraft.core.BlockPos.ZERO, entry.getValue().defaultBlockState());
+            BlockEntity blockEntity = BlockPlatform.instance.create(block, context.minecraft().level);
             if (blockEntity == null) {
                 return;
             }
-            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<?> renderer =
-                context.minecraft().getBlockEntityRenderDispatcher().getRenderer(blockEntity);
+            BlockEntityRenderer<?> renderer =
+                BlockEntityRenderDispatcher.instance.getRenderer(blockEntity);
             for (BlockEntityTextureResolver.TextureReference reference :
                 BlockEntityTextureResolver.resolve(blockEntity, renderer)) {
                 ResourceLocation file = textureFile(reference.texture());
@@ -228,7 +232,7 @@ public final class ResourceStage implements ExportStage {
         try {
             if (path.endsWith(".json")) {
                 try (Reader reader = Files.newBufferedReader(copied, StandardCharsets.UTF_8)) {
-                    JsonElement json = JsonParser.parseReader(reader);
+                    JsonElement json = new JsonParser().parse(reader);
                     scanJson(json, null, false, source);
                 }
             } else if (path.endsWith(".obj")) {
@@ -283,7 +287,7 @@ public final class ResourceStage implements ExportStage {
             return;
         }
         String value = element.getAsString().trim();
-        if (value.isBlank() || value.startsWith("#")) {
+        if (value.trim().isEmpty() || value.startsWith("#")) {
             return;
         }
         String normalizedKey = key == null ? "" : key.toLowerCase(Locale.ROOT);
@@ -395,9 +399,38 @@ public final class ResourceStage implements ExportStage {
         return "resource";
     }
 
-    private record PendingResource(ResourceLocation id, String reason) {
+    private static final class PendingResource {
+        private final ResourceLocation id;
+        private final String reason;
+
+        private PendingResource(ResourceLocation id, String reason) {
+            this.id = id;
+            this.reason = reason;
+        }
+
+        public ResourceLocation id() { return id; }
+        public String reason() { return reason; }
     }
 
-    private record ExportedResource(ResourceLocation id, Path path, String kind, String reason, long size) {
+    private static final class ExportedResource {
+        private final ResourceLocation id;
+        private final Path path;
+        private final String kind;
+        private final String reason;
+        private final long size;
+
+        private ExportedResource(ResourceLocation id, Path path, String kind, String reason, long size) {
+            this.id = id;
+            this.path = path;
+            this.kind = kind;
+            this.reason = reason;
+            this.size = size;
+        }
+
+        public ResourceLocation id() { return id; }
+        public Path path() { return path; }
+        public String kind() { return kind; }
+        public String reason() { return reason; }
+        public long size() { return size; }
     }
 }

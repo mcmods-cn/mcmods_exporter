@@ -3,6 +3,7 @@ package cn.mcmod.wiki.exporter.stage;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.locale.Language;
@@ -12,6 +13,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -42,8 +44,8 @@ public final class LanguageStage implements ExportStage {
 
     void prepare(ExportContext context, ResourceManager resources) {
         manager = resources;
-        // 1.18.2 opens streams eagerly. Retain IDs only until this locale is exported.
-        var files = resources.listResources("lang", name -> name.endsWith(".json"));
+        // 1.16.5 opens streams eagerly. Retain IDs only until this locale is exported.
+        Collection<ResourceLocation> files = resources.listResources("lang", name -> name.endsWith(".json"));
         TreeSet<String> discovered = new TreeSet<>();
         for (ResourceLocation id : files) {
             Matcher matcher = LANGUAGE_FILE.matcher(id.getPath());
@@ -70,7 +72,7 @@ public final class LanguageStage implements ExportStage {
     public StageResult step(ExportContext context) throws IOException {
         if (nextLocale < context.languages().size()) {
             String locale = context.languages().get(nextLocale++);
-            List<LanguageSource> group = sources.getOrDefault(locale, List.of());
+            List<LanguageSource> group = sources.getOrDefault(locale, ImmutableList.of());
             exportLocale(context, locale, group);
             sources.remove(locale);
             return StageResult.MORE_WORK;
@@ -96,7 +98,7 @@ public final class LanguageStage implements ExportStage {
             }
             for (Resource resource : stack) {
                 Map<String, String> resourceValues = new LinkedHashMap<>();
-                try (resource) {
+                try (Resource closeable = resource) {
                     Language.loadFromJson(resource.getInputStream(), resourceValues::put);
                     localizationTranslations.putAll(resourceValues);
                     if (source.target()) {
@@ -125,5 +127,16 @@ public final class LanguageStage implements ExportStage {
         languageIndex.add(languageEntry);
     }
 
-    private record LanguageSource(ResourceLocation id, boolean target) { }
+    private static final class LanguageSource {
+        private final ResourceLocation id;
+        private final boolean target;
+
+        private LanguageSource(ResourceLocation id, boolean target) {
+            this.id = id;
+            this.target = target;
+        }
+
+        public ResourceLocation id() { return id; }
+        public boolean target() { return target; }
+    }
 }

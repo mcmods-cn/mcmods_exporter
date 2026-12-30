@@ -1,11 +1,10 @@
 package cn.mcmod.wiki.exporter.util;
 
+import com.google.common.collect.ImmutableMap;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.TranslatableComponent;
 import net.minecraft.network.chat.TextComponent;
+import net.minecraft.network.chat.TranslatableComponent;
 import org.junit.jupiter.api.Test;
-
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -17,7 +16,7 @@ class ComponentLocalizerTest {
             new TranslatableComponent("item.examplemod.crystal")
         ).append(new TextComponent("!"));
 
-        String localized = ComponentLocalizer.localize(component, Map.of(
+        String localized = ComponentLocalizer.localize(component, ImmutableMap.of(
             "advancement.example.title", "收集 %s",
             "item.examplemod.crystal", "水晶"
         ));
@@ -29,7 +28,7 @@ class ComponentLocalizerTest {
     void supportsIndexedPlaceholdersAndEscapedPercent() {
         Component component = new TranslatableComponent("format.example", "甲", "乙");
 
-        String localized = ComponentLocalizer.localize(component, Map.of(
+        String localized = ComponentLocalizer.localize(component, ImmutableMap.of(
             "format.example", "%2$s + %1$s = 100%%"
         ));
 

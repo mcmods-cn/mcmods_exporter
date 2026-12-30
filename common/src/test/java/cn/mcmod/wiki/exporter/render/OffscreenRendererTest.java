@@ -1,19 +1,20 @@
 package cn.mcmod.wiki.exporter.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Matrix4f;
 import com.mojang.math.Vector4f;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import javax.imageio.ImageIO;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class OffscreenRendererTest {
     @Test
     void projectionMapsLogicalTopLeftToGlTopLeftIndependentlyOfDisplayScale() {
-        var projection = OffscreenRenderer.guiProjection(128, 64);
-        var origin = new Vector4f(0, 0, -11000, 1);
-        var end = new Vector4f(128, 64, -11000, 1);
+        Matrix4f projection = OffscreenRenderer.guiProjection(128, 64);
+        Vector4f origin = new Vector4f(0, 0, -11000, 1);
+        Vector4f end = new Vector4f(128, 64, -11000, 1);
         origin.transform(projection);
         end.transform(projection);
         assertEquals(-1, origin.x());
@@ -39,10 +40,10 @@ class OffscreenRendererTest {
         PoseStack pose = new PoseStack();
         pose.translate(4, 8, 0);
         pose.scale(2, 2, 1);
-        var matrix = pose.last().pose();
+        Matrix4f matrix = pose.last().pose();
         assertFalse(JeiRenderScope.capture("75%", 5, 12, matrix));
         assertThrows(IllegalStateException.class, () -> {
-            try (var scope = new JeiRenderScope()) {
+            try (JeiRenderScope scope = new JeiRenderScope()) {
                 assertTrue(JeiRenderScope.capture("75%", 5, 12, matrix));
                 assertTrue(JeiRenderScope.capture(FormattedCharSequence.forward("20%", Style.EMPTY), 0, 0, matrix));
                 assertFalse(JeiRenderScope.capture("Energy: 75 FE", 5, 12, matrix));

@@ -1,22 +1,24 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.StageResult;
+import com.google.common.collect.ImmutableList;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.FolderPackResources;
-import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.SimpleReloadableResourceManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Collection;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -35,10 +37,9 @@ class LanguageStageTest {
         write(base, "aaa_target", "ru_ru", "{\"same\":\"selected locale\"}");
         write(base, "zzz_dependency", "fr_fr", "{\"dep.only\":\"dependency locale\"}");
 
-        var scans = new AtomicInteger();
-        try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(
-            new FolderPackResources(base.toFile()), new FolderPackResources(top.toFile())
-        )) {
+        AtomicInteger scans = new AtomicInteger();
+        try (SimpleReloadableResourceManager resources = new SimpleReloadableResourceManager(PackType.CLIENT_RESOURCES) {
+            { add(new FolderPackResources(base.toFile())); add(new FolderPackResources(top.toFile())); }
             @Override
             public Collection<ResourceLocation> listResources(String path, Predicate<String> filter) {
                 scans.incrementAndGet();
@@ -50,11 +51,11 @@ class LanguageStageTest {
             ExportContext context = new ExportContext(null, config, out, new ExportReport());
             LanguageStage stage = new LanguageStage();
             stage.prepare(context, resources);
-            assertEquals(List.of("en_us", "ru_ru", "zh_cn"), context.languages());
+            assertEquals(ImmutableList.of("en_us", "ru_ru", "zh_cn"), context.languages());
             assertFalse(Files.exists(out));
 
             assertEquals(StageResult.MORE_WORK, stage.step(context));
-            var english = JsonParser.parseString(Files.readString(out.resolve("translations/en_us.json"))).getAsJsonObject();
+            JsonObject english = new JsonParser().parse(TestFiles.readString(out.resolve("translations/en_us.json"))).getAsJsonObject();
             assertEquals(2, english.get("translation_count").getAsInt());
             assertEquals("top target", english.getAsJsonObject("translations").get("same").getAsString());
             assertFalse(english.getAsJsonObject("translations").has("dep.only"));
@@ -64,7 +65,7 @@ class LanguageStageTest {
             assertEquals(StageResult.MORE_WORK, stage.step(context));
             assertEquals(StageResult.MORE_WORK, stage.step(context));
             assertEquals(StageResult.DONE, stage.step(context));
-            var index = JsonParser.parseString(Files.readString(out.resolve("translations/languages.json"))).getAsJsonObject();
+            JsonObject index = new JsonParser().parse(TestFiles.readString(out.resolve("translations/languages.json"))).getAsJsonObject();
             assertEquals(3, index.get("count").getAsInt());
             assertEquals(1, scans.get());
         }
@@ -72,6 +73,6 @@ class LanguageStageTest {
 
     private static void write(Path pack, String namespace, String locale, String json) throws IOException {
         Path dir = Files.createDirectories(pack.resolve("assets").resolve(namespace).resolve("lang"));
-        Files.writeString(dir.resolve(locale + ".json"), json);
+        TestFiles.writeString(dir.resolve(locale + ".json"), json);
     }
 }

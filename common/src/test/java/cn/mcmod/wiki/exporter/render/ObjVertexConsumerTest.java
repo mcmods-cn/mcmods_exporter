@@ -1,11 +1,13 @@
 package cn.mcmod.wiki.exporter.render;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,12 +37,12 @@ class ObjVertexConsumerTest {
         vertex(consumer, 0, 1, 0, 0, 0);
         Path model = temporary.resolve("model.obj");
         consumer.write(model, "fixture");
-        String complete = Files.readString(model);
+        String complete = TestFiles.readString(model);
 
         assertThrows(NullPointerException.class, () -> consumer.write(model, null));
 
-        assertEquals(complete, Files.readString(model));
-        try (var entries = Files.list(temporary)) {
+        assertEquals(complete, TestFiles.readString(model));
+        try (Stream<Path> entries = Files.list(temporary)) {
             assertEquals(1, entries.count());
         }
     }

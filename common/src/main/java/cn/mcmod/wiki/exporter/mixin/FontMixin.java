@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Both immediate and batched 1.18.2 font calls pass through these two overloads. */
+/** Both immediate and batched 1.16.5 font calls pass through these two overloads. */
 @Mixin(Font.class)
 abstract class FontMixin {
     @Inject(method = "drawInternal(Ljava/lang/String;FFIZLcom/mojang/math/Matrix4f;Lnet/minecraft/client/renderer/MultiBufferSource;ZIIZ)I",

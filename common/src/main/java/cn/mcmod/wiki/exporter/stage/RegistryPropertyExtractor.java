@@ -1,14 +1,19 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimap;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.datafixers.util.Pair;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.SerializationTags;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -37,6 +42,7 @@ import net.minecraft.world.item.Tiers;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -48,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Converts version-specific Minecraft runtime properties into the stable registry JSON model.
@@ -55,23 +62,23 @@ import java.util.Set;
  */
 @SuppressWarnings("deprecation")
 final class RegistryPropertyExtractor {
-    private static final Map<String, Integer> VANILLA_MINING_LEVELS = Map.of(
-        "wood", 0,
-        "gold", 0,
-        "stone", 1,
-        "iron", 2,
-        "diamond", 3,
-        "netherite", 4
-    );
+    private static final Map<String, Integer> VANILLA_MINING_LEVELS = ImmutableMap.<String, Integer>builder()
+        .put("wood", 0)
+        .put("gold", 0)
+        .put("stone", 1)
+        .put("iron", 2)
+        .put("diamond", 3)
+        .put("netherite", 4)
+        .build();
 
     private RegistryPropertyExtractor() {
     }
 
     static void addItemProperties(JsonObject json, Item item, ItemStack stack) {
-        List<String> itemTags = stack.getTags()
-            .map(tag -> tag.location().toString())
+        List<String> itemTags = SerializationTags.getInstance().getItems().getMatchingTags(item).stream()
+            .map(ResourceLocation::toString)
             .sorted()
-            .toList();
+            .collect(Collectors.toList());
         json.add("item_tags", strings(itemTags));
 
         boolean damageable = stack.isDamageableItem();
@@ -91,6 +98,7 @@ final class RegistryPropertyExtractor {
         }
 
         LinkedHashSet<String> types = classifyItem(item, itemTags);
+        BlockPlatform.instance.addToolTypes(stack, types);
         json.add("item_types", strings(types));
         if (!types.isEmpty()) {
             json.addProperty("primary_type", primaryType(types));
@@ -104,7 +112,7 @@ final class RegistryPropertyExtractor {
     }
 
     static void addBlockProperties(JsonObject json, Block block, BlockState state) {
-        json.addProperty("hardness", block.defaultDestroyTime());
+        json.addProperty("hardness", state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
         json.addProperty("explosion_resistance", block.getExplosionResistance());
         json.addProperty("friction", block.getFriction());
         json.addProperty("speed_factor", block.getSpeedFactor());
@@ -120,12 +128,13 @@ final class RegistryPropertyExtractor {
             json.addProperty("loot_table", lootTable.toString());
         }
 
-        List<String> blockTags = state.getTags()
-            .map(tag -> tag.location().toString())
+        List<String> blockTags = SerializationTags.getInstance().getBlocks().getMatchingTags(block).stream()
+            .map(ResourceLocation::toString)
             .sorted()
-            .toList();
+            .collect(Collectors.toList());
         json.add("block_tags", strings(blockTags));
         JsonObject mining = normalizeBlockMining(blockTags, state.requiresCorrectToolForDrops());
+        BlockPlatform.instance.addMiningProperties(state, mining);
         json.addProperty("requires_correct_tool", mining.get("requires_correct_tool").getAsBoolean());
         json.add("preferred_tools", mining.get("preferred_tools"));
         json.add("mining_tags", mining.get("mining_tags"));
@@ -145,7 +154,7 @@ final class RegistryPropertyExtractor {
         String requiredTier = null;
         Integer requiredLevel = null;
 
-        List<String> sortedTags = blockTags.stream().sorted().toList();
+        List<String> sortedTags = blockTags.stream().sorted().collect(Collectors.toList());
         for (String tag : sortedTags) {
             String path = resourcePath(tag);
             String tool = toolFromMiningPath(path);
@@ -182,14 +191,15 @@ final class RegistryPropertyExtractor {
     }
 
     private static void addTool(JsonObject json, Item item, Set<String> itemTypes) {
-        List<String> toolTypes = itemTypes.stream().filter(RegistryPropertyExtractor::isToolType).toList();
+        List<String> toolTypes = itemTypes.stream().filter(RegistryPropertyExtractor::isToolType).collect(Collectors.toList());
         if (toolTypes.isEmpty() && !(item instanceof TieredItem)) {
             return;
         }
 
         JsonObject tool = new JsonObject();
         tool.add("types", strings(toolTypes));
-        if (item instanceof TieredItem tieredItem) {
+        if (item instanceof TieredItem) {
+            TieredItem tieredItem = (TieredItem) item;
             Tier tier = tieredItem.getTier();
             JsonObject tierJson = new JsonObject();
             String tierId = vanillaTierId(tier);
@@ -204,9 +214,11 @@ final class RegistryPropertyExtractor {
             tierJson.add("repair_items", ingredientItems(tier.getRepairIngredient()));
             tool.add("tier", tierJson);
         }
-        if (item instanceof DiggerItem diggerItem) {
+        if (item instanceof DiggerItem) {
+            DiggerItem diggerItem = (DiggerItem) item;
             tool.addProperty("attack_damage", diggerItem.getAttackDamage());
-        } else if (item instanceof SwordItem swordItem) {
+        } else if (item instanceof SwordItem) {
+            SwordItem swordItem = (SwordItem) item;
             tool.addProperty("attack_damage", swordItem.getDamage());
         }
         json.add("tool", tool);
@@ -269,22 +281,25 @@ final class RegistryPropertyExtractor {
     }
 
     private static void addEquipment(JsonObject json, Item item, ItemStack stack) {
-        EquipmentSlot slot = LivingEntity.getEquipmentSlotForItem(stack);
+        EquipmentSlot slot = Mob.getEquipmentSlotForItem(stack);
         if (slot.getType() == EquipmentSlot.Type.ARMOR) {
             json.addProperty("equipment_slot", slot.getName());
         }
-        if (!(item instanceof ArmorItem armorItem)) {
+        if (!(item instanceof ArmorItem)) {
             return;
         }
+        ArmorItem armorItem = (ArmorItem) item;
 
         JsonObject armor = new JsonObject();
-        armor.addProperty("type", switch (armorItem.getSlot()) {
-            case HEAD -> "helmet";
-            case CHEST -> "chestplate";
-            case LEGS -> "leggings";
-            case FEET -> "boots";
-            default -> armorItem.getSlot().getName();
-        });
+        String armorType;
+        switch (armorItem.getSlot()) {
+            case HEAD: armorType = "helmet"; break;
+            case CHEST: armorType = "chestplate"; break;
+            case LEGS: armorType = "leggings"; break;
+            case FEET: armorType = "boots"; break;
+            default: armorType = armorItem.getSlot().getName(); break;
+        }
+        armor.addProperty("type", armorType);
         armor.addProperty("slot", armorItem.getSlot().getName());
         armor.addProperty("material", armorItem.getMaterial().getName());
         armor.addProperty("defense", armorItem.getDefense());
@@ -365,7 +380,7 @@ final class RegistryPropertyExtractor {
     }
 
     private static String primaryType(Set<String> types) {
-        List<String> priority = List.of(
+        List<String> priority = ImmutableList.of(
             "pickaxe", "axe", "shovel", "hoe", "sword", "bow", "crossbow", "trident",
             "shears", "fishing_rod", "shield", "armor", "elytra", "block_item", "food",
             "projectile_weapon", "mining_tool", "tiered", "damageable"
@@ -379,7 +394,7 @@ final class RegistryPropertyExtractor {
     }
 
     private static boolean isToolType(String type) {
-        return Set.of(
+        return ImmutableSet.of(
             "pickaxe", "axe", "shovel", "hoe", "sword", "bow", "crossbow", "trident",
             "shears", "fishing_rod", "mining_tool", "projectile_weapon"
         ).contains(type);
@@ -393,7 +408,7 @@ final class RegistryPropertyExtractor {
                 ids.add(id.toString());
             }
         }
-        return strings(ids.stream().sorted().toList());
+        return strings(ids.stream().sorted().collect(Collectors.toList()));
     }
 
     private static JsonObject attributeModifier(Attribute attribute, AttributeModifier modifier) {

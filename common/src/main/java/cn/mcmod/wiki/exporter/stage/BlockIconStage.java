@@ -63,6 +63,16 @@ public final class BlockIconStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, Block block) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final Block block;
+
+        private Entry(ResourceLocation id, Block block) {
+            this.id = id;
+            this.block = block;
+        }
+
+        public ResourceLocation id() { return id; }
+        public Block block() { return block; }
     }
 }

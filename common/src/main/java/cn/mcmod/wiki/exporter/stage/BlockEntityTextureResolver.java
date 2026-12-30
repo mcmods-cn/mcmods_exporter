@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportReport;
+import com.google.common.collect.ImmutableList;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.resources.model.Material;
@@ -18,6 +19,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Resolves source textures used by block-entity renderers without relying on field names. */
 final class BlockEntityTextureResolver {
@@ -34,7 +36,7 @@ final class BlockEntityTextureResolver {
             addChestMaterial(references, blockEntity, ChestType.RIGHT, "right");
         }
         collectRendererValues(renderer, references);
-        return List.copyOf(references.values());
+        return ImmutableList.copyOf(references.values());
     }
 
     private static void addChestMaterial(
@@ -71,13 +73,12 @@ final class BlockEntityTextureResolver {
         for (Class<?> type = renderer.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
             for (Field field : type.getDeclaredFields()) {
                 try {
-                    if (!field.trySetAccessible()) {
-                        continue;
-                    }
+                    field.setAccessible(true);
                     Object owner = Modifier.isStatic(field.getModifiers()) ? null : renderer;
                     Collection<Object> values = flatten(field.get(owner));
                     for (Object value : values) {
-                        if (value instanceof Material material) {
+                        if (value instanceof Material) {
+                            Material material = (Material) value;
                             addMaterial(
                                 references,
                                 "default",
@@ -85,7 +86,8 @@ final class BlockEntityTextureResolver {
                                 material,
                                 "renderer_material"
                             );
-                        } else if (value instanceof ResourceLocation texture) {
+                        } else if (value instanceof ResourceLocation) {
+                            ResourceLocation texture = (ResourceLocation) value;
                             addTexture(
                                 references,
                                 "default",
@@ -111,13 +113,15 @@ final class BlockEntityTextureResolver {
         }
         if (value instanceof Material || value instanceof ResourceLocation) {
             values.add(value);
-        } else if (value instanceof Iterable<?> iterable) {
+        } else if (value instanceof Iterable<?>) {
+            Iterable<?> iterable = (Iterable<?>) value;
             iterable.forEach(element -> {
                 if (element instanceof Material || element instanceof ResourceLocation) {
                     values.add(element);
                 }
             });
-        } else if (value instanceof Map<?, ?> map) {
+        } else if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
             map.values().forEach(element -> {
                 if (element instanceof Material || element instanceof ResourceLocation) {
                     values.add(element);
@@ -172,12 +176,39 @@ final class BlockEntityTextureResolver {
         );
     }
 
-    record TextureReference(
-        String modelVariant,
-        String appearance,
-        ResourceLocation texture,
-        ResourceLocation atlas,
-        String source
-    ) {
+    static final class TextureReference {
+        private final String modelVariant;
+        private final String appearance;
+        private final ResourceLocation texture;
+        private final ResourceLocation atlas;
+        private final String source;
+
+        TextureReference(String modelVariant, String appearance, ResourceLocation texture, ResourceLocation atlas, String source) {
+            this.modelVariant = modelVariant;
+            this.appearance = appearance;
+            this.texture = texture;
+            this.atlas = atlas;
+            this.source = source;
+        }
+
+        public String modelVariant() { return modelVariant; }
+        public String appearance() { return appearance; }
+        public ResourceLocation texture() { return texture; }
+        public ResourceLocation atlas() { return atlas; }
+        public String source() { return source; }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof TextureReference)) return false;
+            TextureReference other = (TextureReference) value;
+            return Objects.equals(modelVariant, other.modelVariant)
+                && Objects.equals(appearance, other.appearance)
+                && Objects.equals(texture, other.texture)
+                && Objects.equals(atlas, other.atlas)
+                && Objects.equals(source, other.source);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(modelVariant, appearance, texture, atlas, source);
+        }
     }
 }

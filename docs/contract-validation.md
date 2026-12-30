@@ -1,11 +1,11 @@
 # Export contract validation
 
-This branch targets Minecraft 1.18.2 and Java 17. The reference builds
-use Fabric Loader 0.16.14 with Fabric API 0.77.0+1.18.2 and JEI 10.2.1.1011,
-or Forge 40.3.12 with JEI 9.7.2.1001. Both use Architectury 4.12.94.
-JEI 9.7 ships only for Forge. The common tests use JEI's 1.18.2 common API,
-and the Forge build tests both layout modes against the 9.7 API classifier. Follow the separate porting
-guide for other Minecraft versions and loaders. [Build versions](../gradle.properties) · [Porting guide](version-porting.md)
+This branch targets Minecraft 1.16.5 and Java 8 bytecode. Build with JDK 17.
+The reference versions are Fabric Loader 0.16.14 with Fabric API 0.42.0+1.16
+and Forge 36.2.42 with JEI 7.8.1.1018. Both use Architectury API 1.32.68.
+JEI 7 is a Forge mod. Fabric exports the shared stages and reports JEI as
+unavailable. The Forge tests compile against the remapped JEI 7 API.
+[Build versions](../gradle.properties) · [Porting guide](version-porting.md)
 
 | Document | Current producer | Current schema validation | Prior format |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ guide for other Minecraft versions and loaders. [Build versions](../gradle.prope
 | Natural generation | `mcmods-natural-generation/v2` | v2 normalized entries, partial data, and string category identifiers | v1 categories are not interpreted as v2 entries |
 | Loot tables | `mcmods-loot-tables/v2` | v2 definitions, missing counters and recursive pools | v1 is not interpreted as complete v2 pools |
 
-Each exported advancement carries a `rewards` field. Minecraft 1.18.2 writes
+Each exported advancement carries a `rewards` field. Minecraft 1.16.5 writes
 `null` for `AdvancementRewards.EMPTY` and an object for a reward definition.
 
 ## Build and contract checks
@@ -30,6 +30,17 @@ and the legacy ordering diagnostics tests. [Wrapper configuration](../gradle/wra
 python -m pip install -r tools/requirements-contracts.txt
 python tools/check_export_contracts.py
 python -m unittest discover -s tools/audit/sys48-contract -p 'test_*.py'
+```
+
+On a desktop with a compatibility-profile OpenGL driver, run the following
+optional checks. A hidden window exercises the 1.16 framebuffer with synthetic
+JEI categories, real slot groups, PNG readback and the production JSON writers.
+The probe checks pixel colors, alpha, dimensions, decorations and template reuse.
+A complete modpack export remains a separate check.
+
+```sh
+./gradlew --no-daemon :forge:verifyJeiFramebuffer
+python tools/check_export_contracts.py --jei-probe forge/build/jei-probe
 ```
 
 On Windows use `gradlew.bat` with the same Gradle arguments. The release JARs
@@ -63,7 +74,7 @@ separate results. Preserve earlier failures and environment errors when rerunnin
 ## Validated source and artifacts
 
 The archived 1.20.1 evidence below applies to those commits and environments.
-For this branch, use the build versions above and a separate 1.18.2 game export.
+For this branch, use the build versions above and a separate 1.16.5 game export.
 
 The 2026-11-23 builds and development-client exports are tied to exporter
 source `5d058d38984c26ee1eb96cf29bdd92dc32617f4b`. A clean source archive
@@ -98,35 +109,30 @@ commits and review results when repeating this gate against an owned project.
 
 ## Producing a package from a checkout
 
-Use JDK 17 and a disposable singleplayer world with the mod whose namespace
-you intend to export. Both loaders require the JEI runtime. Common sources
-compile against its API. To start a development client, save the following as
-an external Gradle init script named `client-jei.gradle`. Set `loader` to the
-selected Gradle subproject.
+Use a disposable local world and the loader-specific dependencies listed above.
+For Forge development, add the full JEI implementation to the local runtime.
+For example, run with an init script that contains the following code.
 
 ```groovy
-def loader = 'fabric'
 gradle.beforeProject { project ->
-    if (project.path == ":${loader}") {
+    if (project.path == ":forge") {
         project.pluginManager.withPlugin('dev.architectury.loom') {
             def versions = project.rootProject
             project.dependencies.add('modLocalRuntime',
-                "mezz.jei:jei-${versions.minecraft_version}-${loader}:${versions.jei_version}")
+                "mezz.jei:jei-$versions.minecraft_version:$versions.jei_forge_version")
         }
     }
 }
 ```
 
-Run `./gradlew -I /path/to/client-jei.gradle :fabric:runClient`, or use
-`forge` in the script and `:forge:runClient` for Forge. Place the target mod
-in the selected subproject's `run/mods/`. Enter the world, wait for JEI, then
-run `/mcmods_export <modid> all`. Record the source commit, loader, JEI version,
-input mod hash, command, ZIP hash and manifest outcome. For an installed-JAR
-smoke test, load the remapped JAR, Architectury, JEI and the applicable Fabric
-API in a separate launcher profile.
+Run `./gradlew -I /path/to/client-jei.gradle :forge:runClient` or
+`./gradlew :fabric:runClient` with a Java 8 game runtime. Place the target mod
+in the selected subproject's `run/mods/`. Enter the world, wait for registry
+and recipe sync, then run `/mcmods_export <modid> all`. Record the commit,
+loader, JEI version where applicable, input mod hash, command, ZIP hash and
+manifest outcome. Test the remapped JARs in separate launcher profiles.
 
-The earlier 0.10.2 remapped JARs from `3ad1dd8` were installed in fresh
-Minecraft 1.20.1 profiles. Fabric Loader 0.16.14 and Forge 47.4.21 each identified
+Historical launcher tests used Minecraft 1.20.1 profiles. Fabric Loader 0.16.14 and Forge 47.4.21 each identified
 `mcmods_exporter` version 0.10.2 in the instance's `mods/` directory. The
 official launcher had an empty account store. Its vanilla demo entry required
 `accessToken`, so standard-profile world entry remains unverified. The real

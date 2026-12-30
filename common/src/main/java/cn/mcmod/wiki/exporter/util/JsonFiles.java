@@ -2,7 +2,9 @@ package cn.mcmod.wiki.exporter.util;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -14,6 +16,25 @@ public final class JsonFiles {
     public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().setPrettyPrinting().create();
 
     private JsonFiles() {
+    }
+
+    // Minecraft 1.16 ships Gson 2.8.0, whose deepCopy methods are package-private.
+    public static JsonElement copyTree(JsonElement value) {
+        if (value.isJsonObject()) return copyTree(value.getAsJsonObject());
+        if (value.isJsonArray()) return copyTree(value.getAsJsonArray());
+        return value;
+    }
+
+    public static JsonArray copyTree(JsonArray value) {
+        JsonArray copy = new JsonArray();
+        value.forEach(element -> copy.add(copyTree(element)));
+        return copy;
+    }
+
+    public static JsonObject copyTree(JsonObject value) {
+        JsonObject copy = new JsonObject();
+        value.entrySet().forEach(entry -> copy.add(entry.getKey(), copyTree(entry.getValue())));
+        return copy;
     }
 
     public static void write(Path file, JsonElement json) throws IOException {

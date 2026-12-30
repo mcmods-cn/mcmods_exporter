@@ -12,12 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = {
     "mezz.jei.gui.elements.DrawableIngredient",
     "mezz.jei.plugins.vanilla.ingredients.item.ItemStackRenderer",
-    "mezz.jei.forge.plugins.forge.ingredients.fluid.FluidStackRenderer",
-    "mezz.jei.common.gui.elements.DrawableIngredient",
-    "mezz.jei.common.render.FluidTankRenderer",
-    "mezz.jei.common.render.ItemStackRenderer",
-    "mezz.jei.library.render.FluidTankRenderer",
-    "mezz.jei.library.render.ItemStackRenderer"
+    "mezz.jei.plugins.vanilla.ingredients.fluid.FluidStackRenderer"
 }, remap = false)
 abstract class JeiIngredientMixin {
     @Inject(method = {"draw", "render"}, at = @At("HEAD"), cancellable = true, require = 0)

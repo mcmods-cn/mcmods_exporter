@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public final class ObjVertexConsumer implements VertexConsumer {
     private final List<Vertex> vertices = new ArrayList<>();
@@ -64,14 +65,6 @@ public final class ObjVertexConsumer implements VertexConsumer {
     @Override
     public void endVertex() {
         vertices.add(new Vertex(x, y, z, u, v, nx, ny, nz));
-    }
-
-    @Override
-    public void defaultColor(int red, int green, int blue, int alpha) {
-    }
-
-    @Override
-    public void unsetDefaultColor() {
     }
 
     public int vertexCount() {
@@ -185,6 +178,42 @@ public final class ObjVertexConsumer implements VertexConsumer {
         return array;
     }
 
-    private record Vertex(double x, double y, double z, float u, float v, float nx, float ny, float nz) {
+    private static final class Vertex {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float u;
+        private final float v;
+        private final float nx;
+        private final float ny;
+        private final float nz;
+
+        private Vertex(double x, double y, double z, float u, float v, float nx, float ny, float nz) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.u = u;
+            this.v = v;
+            this.nx = nx;
+            this.ny = ny;
+            this.nz = nz;
+        }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof Vertex)) return false;
+            Vertex other = (Vertex) value;
+            return Objects.equals(x, other.x)
+                && Objects.equals(y, other.y)
+                && Objects.equals(z, other.z)
+                && Objects.equals(u, other.u)
+                && Objects.equals(v, other.v)
+                && Objects.equals(nx, other.nx)
+                && Objects.equals(ny, other.ny)
+                && Objects.equals(nz, other.nz);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(x, y, z, u, v, nx, ny, nz);
+        }
     }
 }

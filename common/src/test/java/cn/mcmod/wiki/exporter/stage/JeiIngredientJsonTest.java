@@ -1,10 +1,9 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -16,7 +15,7 @@ class JeiIngredientJsonTest {
         JsonObject duplicateWithDifferentName = ingredient("minecraft:item_stack", "example:machine", "example:machine");
         duplicateWithDifferentName.addProperty("translation_key", "block.example.machine");
 
-        JsonArray result = JeiIngredientJson.stableUnique(List.of(
+        JsonArray result = JeiIngredientJson.stableUnique(ImmutableList.of(
             duplicate,
             other,
             duplicateWithDifferentName

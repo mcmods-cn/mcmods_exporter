@@ -20,7 +20,7 @@ public final class McModsJeiPlugin implements IModPlugin {
         runtime = jeiRuntime;
     }
 
-    // JEI 9.7 and early 10.x have no runtime-unavailable callback.
+    // JEI 7 has no runtime-unavailable callback.
     public void onRuntimeUnavailable() {
         clearRuntime();
     }

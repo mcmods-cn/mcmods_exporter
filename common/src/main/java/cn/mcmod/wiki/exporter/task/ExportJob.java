@@ -1,12 +1,14 @@
 package cn.mcmod.wiki.exporter.task;
 
 import cn.mcmod.wiki.exporter.config.ExportConfig;
+import cn.mcmod.wiki.exporter.mixin.ServerResourcesAccess;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -44,8 +46,8 @@ final class ExportJob {
         this.notifier = notifier;
         this.sourceLevel = minecraft.level;
         this.sourceConnection = minecraft.getConnection();
-        var server = minecraft.getSingleplayerServer();
-        this.sourceServerResources = server == null ? null : server.getResourceManager();
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        this.sourceServerResources = server == null ? null : ((ServerResourcesAccess) server).mcmods$resources().getResourceManager();
         String base = ExportArchives.modSetName(config.namespaces()) + "-" + DIRECTORY_TIME.format(LocalDateTime.now());
         ExportArchives.Destination paths = ExportArchives.reserve(config.outputRoot(), base);
         Path root = paths.staging();
@@ -111,7 +113,7 @@ final class ExportJob {
                     notify(new TextComponent("[mcmods_exporter] 完成: " + stage.id()));
                     stages.removeFirst();
                     stageStarted = false;
-                } else if (workSteps % 100 == 0 && !stage.progress().isBlank()) {
+                } else if (workSteps % 100 == 0 && !stage.progress().trim().isEmpty()) {
                     notify(new TextComponent("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
                 }
             } catch (Throwable throwable) {
@@ -128,11 +130,11 @@ final class ExportJob {
     }
 
     private boolean sourceIsActive() {
-        var minecraft = context.minecraft();
-        var server = minecraft.getSingleplayerServer();
+        Minecraft minecraft = context.minecraft();
+        IntegratedServer server = minecraft.getSingleplayerServer();
         return minecraft.level == sourceLevel && minecraft.getConnection() == sourceConnection
             && !(minecraft.getOverlay() instanceof LoadingOverlay)
-            && (server == null ? null : server.getResourceManager()) == sourceServerResources;
+            && (server == null ? null : ((ServerResourcesAccess) server).mcmods$resources().getResourceManager()) == sourceServerResources;
     }
 
     private void publishArchive() {
@@ -223,15 +225,16 @@ final class ExportJob {
     }
 
     String status() {
-        return switch (phase) {
-            case COLLECTING -> stages.isEmpty() ? "running stage=packaging"
+        switch (phase) {
+            case COLLECTING: return stages.isEmpty() ? "running stage=packaging"
                 : "running stage=" + stages.getFirst().id()
                     + " (" + (stageCount - stages.size() + 1) + "/" + stageCount + ")";
-            case PACKAGING -> "running stage=packaging";
-            case PUBLISHED -> "running stage=cleanup";
-            case RETAINING -> "running stage=retaining_staging";
-            case FINISHED -> "idle";
-        };
+            case PACKAGING: return "running stage=packaging";
+            case PUBLISHED: return "running stage=cleanup";
+            case RETAINING: return "running stage=retaining_staging";
+            case FINISHED: return "idle";
+        }
+        throw new AssertionError(phase);
     }
 
     Path output() {

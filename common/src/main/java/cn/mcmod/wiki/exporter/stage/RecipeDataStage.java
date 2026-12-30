@@ -78,7 +78,7 @@ public final class RecipeDataStage extends OnceStage {
         RecipeLayoutNormalizer.write(json, recipe);
         json.addProperty("group", recipe.getGroup());
         json.addProperty("special", recipe.isSpecial());
-        json.addProperty("incomplete", recipe.isIncomplete());
+        json.addProperty("incomplete", recipe.getIngredients().isEmpty() || recipe.getIngredients().stream().anyMatch(value -> !value.isEmpty() && value.getItems().length == 0));
 
         JsonArray ingredients = new JsonArray();
         for (Ingredient ingredient : recipe.getIngredients()) {
@@ -94,11 +94,13 @@ public final class RecipeDataStage extends OnceStage {
         json.add("ingredients", ingredients);
         json.add("result", ExportContext.stackJson(recipe.getResultItem()));
 
-        if (recipe instanceof ShapedRecipe shaped) {
+        if (recipe instanceof ShapedRecipe) {
+            ShapedRecipe shaped = (ShapedRecipe) recipe;
             json.addProperty("width", shaped.getWidth());
             json.addProperty("height", shaped.getHeight());
         }
-        if (recipe instanceof AbstractCookingRecipe cooking) {
+        if (recipe instanceof AbstractCookingRecipe) {
+            AbstractCookingRecipe cooking = (AbstractCookingRecipe) recipe;
             json.addProperty("cooking_time_ticks", cooking.getCookingTime());
             json.addProperty("experience", cooking.getExperience());
         }

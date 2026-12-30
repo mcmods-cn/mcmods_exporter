@@ -1,43 +1,58 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.mixin.ServerResourcesAccess;
+import cn.mcmod.wiki.exporter.mixin.SpawnWeightAccess;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.architectury.platform.Mod;
-import dev.architectury.platform.Platform;
-import net.minecraft.core.Holder;
+import me.shedaniel.architectury.platform.Mod;
+import me.shedaniel.architectury.platform.Platform;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.carver.ConfiguredWorldCarver;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
 
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
+
+import static cn.mcmod.wiki.exporter.util.JsonFiles.copyTree;
 
 /**
  * Exports the effective server-data resources needed to describe modded worlds.
@@ -46,7 +61,7 @@ import java.util.stream.StreamSupport;
  */
 public final class WorldgenDataStage implements ExportStage {
     public static final String ID = "worldgen_data";
-    private static final List<String> DATA_PREFIXES = List.of(
+    private static final List<String> DATA_PREFIXES = ImmutableList.of(
         "dimension",
         "dimension_type",
         "worldgen",
@@ -58,16 +73,16 @@ public final class WorldgenDataStage implements ExportStage {
         "neoforge/biome_modifier",
         "neoforge/structure_modifier"
     );
-    private static final Set<String> INTERNAL_STRUCTURE_WORLDGEN_KINDS = Set.of(
+    private static final Set<String> INTERNAL_STRUCTURE_WORLDGEN_KINDS = ImmutableSet.of(
         "worldgen/template_pool",
         "worldgen/processor_list"
     );
-    private static final Set<String> NESTED_STRUCTURE_REGISTRIES = Set.of(
+    private static final Set<String> NESTED_STRUCTURE_REGISTRIES = ImmutableSet.of(
         "minecraft:worldgen/structure_set",
         "minecraft:worldgen/template_pool",
         "minecraft:worldgen/processor_list"
     );
-    private static final List<String> GENERATION_STEPS = List.of(
+    private static final List<String> GENERATION_STEPS = ImmutableList.of(
         "raw_generation",
         "lakes",
         "local_modifications",
@@ -76,16 +91,15 @@ public final class WorldgenDataStage implements ExportStage {
         "strongholds",
         "underground_ores",
         "underground_decoration",
-        "fluid_springs",
         "vegetal_decoration",
         "top_layer_modification"
     );
-    private static final Set<String> NATURAL_GENERATION_RESOLUTION_REGISTRIES = Set.of(
+    private static final Set<String> NATURAL_GENERATION_RESOLUTION_REGISTRIES = ImmutableSet.of(
         "minecraft:worldgen/biome",
         "minecraft:worldgen/configured_feature",
         "minecraft:worldgen/placed_feature"
     );
-    private static final Map<String, String> EXTENSION_WORLDGEN_REGISTRIES = Map.of(
+    private static final Map<String, String> EXTENSION_WORLDGEN_REGISTRIES = ImmutableMap.of(
         "forge:biome_modifier", "worldgen_extension/forge/biome_modifier",
         "forge:structure_modifier", "worldgen_extension/forge/structure_modifier",
         "neoforge:biome_modifier", "worldgen_extension/neoforge/biome_modifier",
@@ -109,15 +123,11 @@ public final class WorldgenDataStage implements ExportStage {
     @Override
     public void start(ExportContext context) {
         registries = collectRuntimeRegistries(context);
-        var server = context.minecraft().getSingleplayerServer();
+        IntegratedServer server = context.minecraft().getSingleplayerServer();
         if (server != null) {
-            // 1.18.2 publishes dynamic registry keys and their full codecs together.
-            // Encode the live biomes after Forge BiomeLoadingEvent and Fabric modifications.
-            var types = StreamSupport.stream(RegistryAccess.knownRegistries().spliterator(), false)
-                .filter(type -> isWorldRegistry(type.key().location().toString()))
-                .iterator();
-            definitions = new WorldgenRegistryDefinitions(server.registryAccess(), types, NATURAL_GENERATION_RESOLUTION_REGISTRIES);
-            // Level stems live on the world settings, outside RegistryAccess.knownRegistries().
+            definitions = new WorldgenRegistryDefinitions(server.registryAccess(),
+                WorldgenRegistryDefinitions.types().iterator(), NATURAL_GENERATION_RESOLUTION_REGISTRIES);
+            // Level stems live directly on the world settings.
             Registry<LevelStem> dimensions = server.getWorldData().worldGenSettings().dimensions();
             definitions.select(context, dimensions, LevelStem.CODEC);
             Set<ResourceLocation> ids = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
@@ -132,8 +142,8 @@ public final class WorldgenDataStage implements ExportStage {
             if (definitions != null && !definitions.finishedAfterStep(context)) {
                 return StageResult.MORE_WORK;
             }
-            indexes = prepareIndexes(context, definitions == null ? Map.of() : definitions.selected,
-                definitions == null ? Map.of() : definitions.dependencies);
+            indexes = prepareIndexes(context, definitions == null ? ImmutableMap.of() : definitions.selected,
+                definitions == null ? ImmutableMap.of() : definitions.dependencies);
             definitions = null;
             return StageResult.MORE_WORK;
         }
@@ -151,7 +161,7 @@ public final class WorldgenDataStage implements ExportStage {
         if (context.minecraft().getSingleplayerServer() != null) {
             omittedStructureTemplates = copyEffectiveResources(
                 context,
-                context.minecraft().getSingleplayerServer().getResourceManager(),
+                ((ServerResourcesAccess) context.minecraft().getSingleplayerServer()).mcmods$resources().getResourceManager(),
                 files
             );
             resourceSource = "integrated_server_resource_stack";
@@ -160,7 +170,7 @@ public final class WorldgenDataStage implements ExportStage {
             resourceSource = "installed_mod_fallback";
         }
 
-        return List.<IndexWriter>of(
+        return ImmutableList.<IndexWriter>of(
             () -> writeRegistryIndex(context, registries),
             () -> writeDataFileIndex(context, files, resourceSource),
             () -> writeDimensions(context, registries, runtimeDefinitions, files),
@@ -184,14 +194,12 @@ public final class WorldgenDataStage implements ExportStage {
         if (context.minecraft().level == null) {
             return result;
         }
-        var server = context.minecraft().getSingleplayerServer();
-        var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
-        access.registries().forEach(entry -> {
-            String registryId = entry.key().location().toString();
-            if (!isWorldRegistry(registryId)) {
-                return;
-            }
-            Registry<?> registry = entry.value();
+        IntegratedServer server = context.minecraft().getSingleplayerServer();
+        RegistryAccess access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
+        WorldgenRegistryDefinitions.types().forEach(type -> {
+            String registryId = type.key.location().toString();
+            Registry<?> registry = access.registry(type.key).orElse(null);
+            if (registry == null || !isWorldRegistry(registryId)) return;
             TreeSet<ResourceLocation> values = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
             registry.keySet().stream().filter(context::matches).forEach(values::add);
             if (!values.isEmpty()) {
@@ -219,8 +227,8 @@ public final class WorldgenDataStage implements ExportStage {
     ) {
         for (String prefix : DATA_PREFIXES) {
             // Pack predicates see filenames only. Classify the complete ID after listing.
-            var resources = manager.listResources(prefix, name -> name.endsWith(".json"));
-            for (ResourceLocation id : resources.stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
+            Collection<ResourceLocation> resources = manager.listResources(prefix, name -> name.endsWith(".json"));
+            for (ResourceLocation id : resources.stream().sorted(Comparator.comparing(ResourceLocation::toString)).collect(Collectors.toList())) {
                 if (!shouldCopyDataResource(id.getPath())) continue;
                 try (Resource resource = manager.getResource(id)) {
                     if (context.matches(id) || resourceOwnedByTarget(context, resource)) {
@@ -332,7 +340,7 @@ public final class WorldgenDataStage implements ExportStage {
         if (context.config().namespaces().isEmpty()) {
             return false;
         }
-        String packId = resource.getSourceName().toLowerCase(java.util.Locale.ROOT);
+        String packId = resource.getSourceName().toLowerCase(Locale.ROOT);
         for (String namespace : context.config().namespaces()) {
             int offset = -1;
             while ((offset = packId.indexOf(namespace, offset + 1)) >= 0) {
@@ -352,7 +360,7 @@ public final class WorldgenDataStage implements ExportStage {
         ResourceLocation resourceId,
         String sourcePackId
     ) {
-        String normalizedPackId = sourcePackId.toLowerCase(java.util.Locale.ROOT);
+        String normalizedPackId = sourcePackId.toLowerCase(Locale.ROOT);
         for (String namespace : context.config().namespaces()) {
             int offset = -1;
             while ((offset = normalizedPackId.indexOf(namespace, offset + 1)) >= 0) {
@@ -493,7 +501,7 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static Classification classification(String kind, String path, String prefix, String extension) {
         String objectPath = path.substring(prefix.length(), path.length() - extension.length());
-        return objectPath.isBlank() ? null : new Classification(kind, objectPath);
+        return objectPath.trim().isEmpty() ? null : new Classification(kind, objectPath);
     }
 
     private static void writeRegistryIndex(
@@ -614,18 +622,18 @@ public final class WorldgenDataStage implements ExportStage {
         int spawnCount = 0;
         if (context.minecraft().level != null) {
             // Client biome sync omits server-side spawn and generation settings.
-            var server = context.minecraft().getSingleplayerServer();
-            var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
+            IntegratedServer server = context.minecraft().getSingleplayerServer();
+            RegistryAccess access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
             Registry<Biome> registry = access.registryOrThrow(Registry.BIOME_REGISTRY);
-            for (Map.Entry<net.minecraft.resources.ResourceKey<Biome>, Biome> registryEntry : registry.entrySet().stream()
+            for (Map.Entry<ResourceKey<Biome>, Biome> registryEntry : registry.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-                .toList()) {
+                .collect(Collectors.toList())) {
                 ResourceLocation biomeId = registryEntry.getKey().location();
                 Biome biome = registryEntry.getValue();
                 boolean selectedBiome = context.matches(biomeId);
                 JsonArray spawns = new JsonArray();
                 for (MobCategory category : MobCategory.values()) {
-                    for (MobSpawnSettings.SpawnerData spawn : biome.getMobSettings().getMobs(category).unwrap()) {
+                    for (MobSpawnSettings.SpawnerData spawn : biome.getMobSettings().getMobs(category)) {
                         ResourceLocation entityId = EntityType.getKey(spawn.type);
                         if (entityId == null) {
                             continue;
@@ -636,13 +644,13 @@ public final class WorldgenDataStage implements ExportStage {
                         JsonObject spawnJson = new JsonObject();
                         spawnJson.addProperty("entity", entityId.toString());
                         spawnJson.addProperty("category", category.getName());
-                        spawnJson.addProperty("weight", spawn.getWeight().asInt());
+                        spawnJson.addProperty("weight", ((SpawnWeightAccess) spawn).mcmods$weight());
                         spawnJson.addProperty("min_count", spawn.minCount);
                         spawnJson.addProperty("max_count", spawn.maxCount);
                         spawns.add(spawnJson);
                     }
                 }
-                if (!selectedBiome && spawns.isEmpty()) {
+                if (!selectedBiome && spawns.size() == 0) {
                     continue;
                 }
                 JsonObject biomeJson = baseId(biomeId);
@@ -725,12 +733,11 @@ public final class WorldgenDataStage implements ExportStage {
 
         Map<String, GenerationUse> featureUses = new TreeMap<>();
         Map<String, GenerationUse> carverUses = new TreeMap<>();
-        var server = context.minecraft().getSingleplayerServer();
+        IntegratedServer server = context.minecraft().getSingleplayerServer();
         if (server != null) {
-            var access = server.registryAccess();
-            // In 1.18.2 events can add or remove holders without changing any pack JSON.
-            // Prefer the effective sets, including entries resolved from biome feature tags.
-            for (var entry : access.registryOrThrow(Registry.BIOME_REGISTRY).entrySet()) {
+            RegistryAccess access = server.registryAccess();
+            // Biome loading events can modify the live generation lists after data pack loading.
+            for (Map.Entry<ResourceKey<Biome>, Biome> entry : access.registryOrThrow(Registry.BIOME_REGISTRY).entrySet()) {
                 String id = entry.getKey().location().toString();
                 try {
                     addLiveBiomeUses(access, id, entry.getValue(), featureUses, carverUses);
@@ -755,9 +762,17 @@ public final class WorldgenDataStage implements ExportStage {
         int completeCount = 0;
         int partialCount = 0;
 
+        // In 1.16 biome generation steps point straight to configured features.
+        // A decorated feature owns its placement, including nested decorators.
+        for (String id : featureUses.keySet()) {
+            IndexedObject feature = configuredFeatures.get(id);
+            if (feature != null) placedFeatures.putIfAbsent(id, feature);
+        }
         for (IndexedObject placedFeature : placedFeatures.values()) {
             JsonElement placedDefinition = effectiveDefinition(context, placedFeature);
-            FeatureSummary summary = resolvePlacedFeature(
+            boolean direct = configuredFeatures.get(placedFeature.id.toString()) == placedFeature;
+            FeatureSummary summary = direct ? resolveLegacyFeature(placedFeature.id.toString(), placedDefinition,
+                resolvableConfiguredFeatures) : resolvePlacedFeature(
                 placedDefinition,
                 resolvablePlacedFeatures,
                 resolvableConfiguredFeatures,
@@ -854,8 +869,8 @@ public final class WorldgenDataStage implements ExportStage {
         FeatureSummary summary = new FeatureSummary();
         resolveConfiguredFeatureElement(
             configuredDefinition,
-            Map.of(),
-            Map.of(),
+            ImmutableMap.of(),
+            ImmutableMap.of(),
             new TreeSet<>(),
             summary
         );
@@ -906,6 +921,70 @@ public final class WorldgenDataStage implements ExportStage {
         return summary;
     }
 
+    private static FeatureSummary resolveLegacyFeature(String id, JsonElement definition,
+                                                        Map<String, IndexedObject> configured) {
+        FeatureSummary result = new FeatureSummary();
+        result.configuredFeatureIds.add(id);
+        JsonArray decorators = new JsonArray();
+        Set<String> visited = new TreeSet<>();
+        visited.add(id);
+        while (definition != null && definition.isJsonObject()) {
+            JsonObject object = definition.getAsJsonObject();
+            if (!"minecraft:decorated".equals(stringValue(object.get("type")))) break;
+            JsonObject config = object.getAsJsonObject("config");
+            if (config == null) {
+                result.unresolved = true;
+                break;
+            }
+            if (config.has("decorator")) decorators.add(config.get("decorator"));
+            definition = config.get("feature");
+            String ref = resourceIdString(definition);
+            if (ref != null) {
+                result.configuredFeatureIds.add(ref);
+                if (!visited.add(ref) || !configured.containsKey(ref)) {
+                    result.unresolved = true;
+                    break;
+                }
+                definition = effectiveDefinition(configured.get(ref));
+            }
+        }
+        JsonArray steps = new JsonArray();
+        for (JsonElement decorator : decorators) collectDecorators(decorator, steps);
+        result.placement = normalizePlacement(steps);
+        result.placement.add("decorators", decorators);
+        resolveConfiguredFeatureElement(definition, ImmutableMap.of(), configured, new TreeSet<>(), result);
+        return result;
+    }
+
+    // A 1.16 decorated placement may itself be a composition of two decorators.
+    // Retain the original tree and expose each leaf in execution order.
+    private static void collectDecorators(JsonElement decorator, JsonArray steps) {
+        if (decorator == null || !decorator.isJsonObject()) return;
+        JsonObject object = decorator.getAsJsonObject();
+        if (!object.has("config") || !object.get("config").isJsonObject()) {
+            steps.add(object);
+            return;
+        }
+        JsonObject config = object.getAsJsonObject("config");
+        if ("minecraft:decorated".equals(stringValue(object.get("type")))) {
+            collectDecorators(config.get("outer"), steps);
+            collectDecorators(config.get("inner"), steps);
+        } else {
+            JsonObject step = copyTree(config);
+            step.add("type", object.get("type"));
+            steps.add(step);
+        }
+    }
+
+    static JsonObject summarizeLegacyFeature(String id, JsonElement definition) {
+        FeatureSummary summary = resolveLegacyFeature(id, definition, ImmutableMap.of());
+        JsonObject result = new JsonObject();
+        result.addProperty("feature_type", summary.featureType);
+        result.addProperty("category", featureCategory(summary.featureType));
+        addFeatureSummary(null, result, summary);
+        return result;
+    }
+
     private static void resolveConfiguredFeatureId(
         String id,
         Map<String, IndexedObject> placedFeatures,
@@ -941,7 +1020,7 @@ public final class WorldgenDataStage implements ExportStage {
             return null;
         }
         try (Reader reader = Files.newBufferedReader(entry.file.target(), StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader);
+            return new JsonParser().parse(reader);
         } catch (Exception ignored) {
             return null;
         }
@@ -1099,6 +1178,7 @@ public final class WorldgenDataStage implements ExportStage {
     }
 
     private static void collectConfiguredFeatureBlocks(JsonObject config, FeatureSummary target) {
+        collectTargetSelectors(config.get("target"), target.targetSelectors);
         if (config.has("targets") && config.get("targets").isJsonArray()) {
             for (JsonElement targetElement : config.getAsJsonArray("targets")) {
                 if (!targetElement.isJsonObject()) {
@@ -1109,7 +1189,7 @@ public final class WorldgenDataStage implements ExportStage {
                 collectTargetSelectors(targetObject.get("target"), target.targetSelectors);
             }
         }
-        for (String field : List.of(
+        for (String field : ImmutableList.of(
             "state",
             "to_place",
             "trunk_provider",
@@ -1148,13 +1228,13 @@ public final class WorldgenDataStage implements ExportStage {
             return;
         }
         JsonObject object = element.getAsJsonObject();
-        for (String key : List.of("Name", "name")) {
+        for (String key : ImmutableList.of("Name", "name")) {
             String id = stringValue(object.get(key));
             if (isResourceId(id)) {
                 target.add(id);
             }
         }
-        for (String key : List.of("state", "states", "entries", "fallback", "provider")) {
+        for (String key : ImmutableList.of("state", "states", "entries", "fallback", "provider")) {
             if (object.has(key)) {
                 collectBlockStateIds(object.get(key), target);
             }
@@ -1186,7 +1266,7 @@ public final class WorldgenDataStage implements ExportStage {
         if (isResourceId(tag)) {
             target.add("#" + tag);
         }
-        for (String key : List.of("block", "blocks", "target", "targets")) {
+        for (String key : ImmutableList.of("block", "blocks", "target", "targets")) {
             if (object.has(key)) {
                 collectTargetSelectors(object.get(key), target);
             }
@@ -1205,7 +1285,7 @@ public final class WorldgenDataStage implements ExportStage {
                     continue;
                 }
                 JsonObject modifier = modifierElement.getAsJsonObject();
-                modifiers.add(modifier.deepCopy());
+                modifiers.add(copyTree(modifier));
                 String type = stringValue(modifier.get("type"));
                 if (type == null) {
                     continue;
@@ -1214,13 +1294,23 @@ public final class WorldgenDataStage implements ExportStage {
                 String path = idPath(type);
                 if (path.equals("count") || path.equals("count_on_every_layer")) {
                     if (modifier.has("count")) {
-                        placement.add("count", modifier.get("count").deepCopy());
+                        placement.add("count", copyTree(modifier.get("count")));
                     }
-                } else if (path.equals("rarity_filter") && modifier.has("chance")) {
-                    placement.add("rarity", modifier.get("chance").deepCopy());
+                } else if ((path.equals("rarity_filter") || path.equals("chance")) && modifier.has("chance")) {
+                    placement.add("rarity", copyTree(modifier.get("chance")));
+                } else if (path.equals("range") && modifier.has("maximum")) {
+                    // RangeDecorator samples bottom_offset + nextInt(maximum - top_offset).
+                    Integer bottom = absoluteAnchor(modifier.get("bottom_offset"));
+                    Integer top = absoluteAnchor(modifier.get("top_offset"));
+                    Integer maximum = absoluteAnchor(modifier.get("maximum"));
+                    if (bottom != null && top != null && maximum != null && maximum > top) {
+                        placement.addProperty("distribution", "uniform");
+                        placement.addProperty("min_y", bottom);
+                        placement.addProperty("max_y", bottom + maximum - top - 1);
+                    }
                 } else if (path.equals("height_range") && modifier.has("height")) {
                     JsonElement height = modifier.get("height");
-                    placement.add("height", height.deepCopy());
+                    placement.add("height", copyTree(height));
                     addHeightSummary(placement, height);
                 } else if (path.equals("biome")) {
                     biomeFilter = true;
@@ -1271,23 +1361,23 @@ public final class WorldgenDataStage implements ExportStage {
 
     static void addLiveBiomeUses(RegistryAccess access, String biomeId, Biome biome,
                                  Map<String, GenerationUse> features, Map<String, GenerationUse> carvers) {
-        var settings = biome.getGenerationSettings();
-        var placed = access.registryOrThrow(Registry.PLACED_FEATURE_REGISTRY);
-        var stages = settings.features();
+        BiomeGenerationSettings settings = biome.getGenerationSettings();
+        Registry<ConfiguredFeature<?, ?>> placed = access.registryOrThrow(Registry.CONFIGURED_FEATURE_REGISTRY);
+        List<List<Supplier<ConfiguredFeature<?, ?>>>> stages = settings.features();
         for (int index = 0; index < stages.size(); index++) {
             String step = index < GENERATION_STEPS.size() ? GENERATION_STEPS.get(index) : null;
-            addLiveHolders(placed, stages.get(index), biomeId, step, features);
+            addLiveSuppliers(placed, stages.get(index), biomeId, step, features);
         }
-        var configured = access.registryOrThrow(Registry.CONFIGURED_CARVER_REGISTRY);
-        for (var step : GenerationStep.Carving.values()) {
-            addLiveHolders(configured, settings.getCarvers(step), biomeId, step.getSerializedName(), carvers);
+        Registry<ConfiguredWorldCarver<?>> configured = access.registryOrThrow(Registry.CONFIGURED_CARVER_REGISTRY);
+        for (GenerationStep.Carving step : GenerationStep.Carving.values()) {
+            addLiveSuppliers(configured, settings.getCarvers(step), biomeId, step.getSerializedName(), carvers);
         }
     }
 
-    private static <T> void addLiveHolders(Registry<T> registry, Iterable<Holder<T>> holders, String biomeId,
+    private static <T> void addLiveSuppliers(Registry<T> registry, Iterable<Supplier<T>> suppliers, String biomeId,
                                            String step, Map<String, GenerationUse> uses) {
-        for (var holder : holders) {
-            ResourceLocation id = holder.unwrapKey().map(key -> key.location()).orElseGet(() -> registry.getKey(holder.value()));
+        for (Supplier<T> supplier : suppliers) {
+            ResourceLocation id = registry.getKey(supplier.get());
             if (id != null) addResolvedBiomeUse(uses, id.toString(), biomeId, step);
         }
     }
@@ -1456,12 +1546,12 @@ public final class WorldgenDataStage implements ExportStage {
         summary.referencedFeatureIds.forEach(references::add);
         json.add("referenced_feature_ids", references);
         if (summary.size != null) {
-            json.add("size", summary.size.deepCopy());
+            json.add("size", copyTree(summary.size));
         }
         if (summary.discardChance != null) {
-            json.add("discard_chance_on_air_exposure", summary.discardChance.deepCopy());
+            json.add("discard_chance_on_air_exposure", copyTree(summary.discardChance));
         }
-        json.add("placement", summary.placement == null ? new JsonObject() : summary.placement.deepCopy());
+        json.add("placement", summary.placement == null ? new JsonObject() : copyTree(summary.placement));
         if (context != null && !summary.outputBlockIds.isEmpty()) {
             String outputId = summary.outputBlockIds.iterator().next();
             int separator = outputId.indexOf(':');
@@ -1525,7 +1615,7 @@ public final class WorldgenDataStage implements ExportStage {
     private static JsonArray inferredDimensionIds(GenerationUse use) {
         TreeSet<String> dimensions = new TreeSet<>();
         for (String selector : use.biomeSelectors) {
-            String normalized = selector.toLowerCase(java.util.Locale.ROOT);
+            String normalized = selector.toLowerCase(Locale.ROOT);
             if (normalized.contains("is_overworld")) {
                 dimensions.add("minecraft:overworld");
             }
@@ -1551,7 +1641,7 @@ public final class WorldgenDataStage implements ExportStage {
         JsonObject config = object.has("config") && object.get("config").isJsonObject()
             ? object.getAsJsonObject("config")
             : object;
-        for (String field : List.of(
+        for (String field : ImmutableList.of(
             "probability",
             "y",
             "yScale",
@@ -1563,7 +1653,7 @@ public final class WorldgenDataStage implements ExportStage {
             "debug_settings"
         )) {
             if (config.has(field)) {
-                target.add(field, config.get(field).deepCopy());
+                target.add(field, copyTree(config.get(field)));
             }
         }
     }
@@ -1691,8 +1781,8 @@ public final class WorldgenDataStage implements ExportStage {
         Map<String, DataFile> files,
         int omittedStructureTemplates
     ) throws Exception {
-        var server = context.minecraft().getSingleplayerServer();
-        var configured = server == null ? null : server.registryAccess()
+        IntegratedServer server = context.minecraft().getSingleplayerServer();
+        Registry<ConfiguredStructureFeature<?, ?>> configured = server == null ? null : server.registryAccess()
             .registry(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY).orElse(null);
         Map<String, IndexedObject> structures = indexedObjects(
             registries.get("minecraft:worldgen/configured_structure_feature"),
@@ -1731,9 +1821,9 @@ public final class WorldgenDataStage implements ExportStage {
                 definitionCount++;
             }
             if (configured != null && !json.has("generation_step")) {
-                var structure = configured.get(entry.id);
+                ConfiguredStructureFeature<?, ?> structure = configured.get(entry.id);
                 if (structure != null && structure.feature.step() != null) {
-                    json.addProperty("generation_step", structure.feature.step().name().toLowerCase(java.util.Locale.ROOT));
+                    json.addProperty("generation_step", structure.feature.step().name().toLowerCase(Locale.ROOT));
                 }
             }
             JsonArray references = structureSetReferences.getOrDefault(entry.id.toString(), new JsonArray());
@@ -1884,17 +1974,15 @@ public final class WorldgenDataStage implements ExportStage {
     private static void writeLootTables(ExportContext context, Map<String, DataFile> files) throws Exception {
         Set<ResourceLocation> runtimeTables = null;
         Set<ResourceLocation> runtimePredicates = null;
-        Set<ResourceLocation> runtimeItemModifiers = null;
         if (context.minecraft().getSingleplayerServer() != null) {
             Set<ResourceLocation> includedTables = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
             files.values().stream()
                 .filter(file -> file.kind().equals("loot_table"))
                 .map(DataFile::objectId)
                 .forEach(includedTables::add);
-            var server = context.minecraft().getSingleplayerServer();
+            IntegratedServer server = context.minecraft().getSingleplayerServer();
             runtimeTables = filteredLootKeys(context, server.getLootTables().getIds(), includedTables);
-            runtimePredicates = filteredLootKeys(context, server.getPredicateManager().getKeys(), Set.of());
-            runtimeItemModifiers = filteredLootKeys(context, server.getItemModifierManager().getKeys(), Set.of());
+            runtimePredicates = filteredLootKeys(context, server.getPredicateManager().getKeys(), ImmutableSet.of());
         }
 
         JsonArray data = new JsonArray();
@@ -1951,7 +2039,8 @@ public final class WorldgenDataStage implements ExportStage {
         );
         JsonArray itemModifiers = objectEntries(
             context,
-            indexedObjects(runtimeItemModifiers, null, files, "loot_item_modifier"),
+            // Standalone item modifier registries were introduced after 1.16.
+            indexedObjects(null, null, files, "loot_item_modifier"),
             null
         );
         JsonObject root = new JsonObject();
@@ -1995,12 +2084,12 @@ public final class WorldgenDataStage implements ExportStage {
             return "fishing";
         }
         String prefix = path.contains("/") ? path.substring(0, path.indexOf('/')) : path;
-        return switch (prefix) {
-            case "blocks" -> "block";
-            case "chests" -> "chest";
-            case "entities" -> "entity";
-            default -> prefix.isBlank() ? "custom" : prefix;
-        };
+        switch (prefix) {
+            case "blocks": return "block";
+            case "chests": return "chest";
+            case "entities": return "entity";
+            default: return prefix.trim().isEmpty() ? "custom" : prefix;
+        }
     }
 
     private static Map<String, IndexedObject> indexedObjects(
@@ -2073,7 +2162,7 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static JsonElement readJson(ExportContext context, DataFile file) {
         try (Reader reader = Files.newBufferedReader(file.target(), StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader);
+            return new JsonParser().parse(reader);
         } catch (Exception exception) {
             context.report().error(ID, "json:" + file.resourceId(), exception);
             return null;
@@ -2092,7 +2181,7 @@ public final class WorldgenDataStage implements ExportStage {
             target.addProperty("random_sequence", definition.get("random_sequence").getAsString());
         }
         if (definition.has("functions") && definition.get("functions").isJsonArray()) {
-            target.add("functions", definition.get("functions").deepCopy());
+            target.add("functions", copyTree(definition.get("functions")));
             target.add(
                 "function_types",
                 typedElementIds(definition.getAsJsonArray("functions"), "function")
@@ -2202,12 +2291,11 @@ public final class WorldgenDataStage implements ExportStage {
             if (reference != null) {
                 normalized.addProperty("name", reference);
                 switch (kind) {
-                    case "item" -> normalized.addProperty("item_id", reference);
-                    case "tag" -> normalized.addProperty("tag_id", reference);
-                    case "loot_table" -> normalized.addProperty("loot_table_id", reference);
-                    case "dynamic" -> normalized.addProperty("dynamic_id", reference);
-                    default -> {
-                    }
+                    case "item": normalized.addProperty("item_id", reference); break;
+                    case "tag": normalized.addProperty("tag_id", reference); break;
+                    case "loot_table": normalized.addProperty("loot_table_id", reference); break;
+                    case "dynamic": normalized.addProperty("dynamic_id", reference); break;
+                    default: break;
                 }
             }
             copyJsonField(entry, normalized, "weight");
@@ -2231,7 +2319,7 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static JsonArray copiedArray(JsonObject source, String field) {
         return source.has(field) && source.get(field).isJsonArray()
-            ? source.getAsJsonArray(field).deepCopy()
+            ? copyTree(source.getAsJsonArray(field))
             : new JsonArray();
     }
 
@@ -2251,7 +2339,7 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static void copyJsonField(JsonObject source, JsonObject target, String field) {
         if (source.has(field)) {
-            target.add(field, source.get(field).deepCopy());
+            target.add(field, copyTree(source.get(field)));
         }
     }
 
@@ -2362,17 +2450,42 @@ public final class WorldgenDataStage implements ExportStage {
         return (int) files.values().stream().filter(file -> file.kind().equals(kind)).count();
     }
 
-    private record Classification(String kind, String objectPath) {
+    private static final class Classification {
+        private final String kind;
+        private final String objectPath;
+
+        private Classification(String kind, String objectPath) {
+            this.kind = kind;
+            this.objectPath = objectPath;
+        }
+
+        public String kind() { return kind; }
+        public String objectPath() { return objectPath; }
     }
 
-    private record DataFile(
-        String kind,
-        ResourceLocation resourceId,
-        ResourceLocation objectId,
-        Path target,
-        long size,
-        String sourceModId
-    ) {
+    private static final class DataFile {
+        private final String kind;
+        private final ResourceLocation resourceId;
+        private final ResourceLocation objectId;
+        private final Path target;
+        private final long size;
+        private final String sourceModId;
+
+        private DataFile(String kind, ResourceLocation resourceId, ResourceLocation objectId, Path target, long size, String sourceModId) {
+            this.kind = kind;
+            this.resourceId = resourceId;
+            this.objectId = objectId;
+            this.target = target;
+            this.size = size;
+            this.sourceModId = sourceModId;
+        }
+
+        public String kind() { return kind; }
+        public ResourceLocation resourceId() { return resourceId; }
+        public ResourceLocation objectId() { return objectId; }
+        public Path target() { return target; }
+        public long size() { return size; }
+        public String sourceModId() { return sourceModId; }
     }
 
     private static final class IndexedObject {

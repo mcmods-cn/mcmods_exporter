@@ -15,8 +15,8 @@ import net.minecraft.network.chat.TranslatableComponent;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -205,7 +205,8 @@ public final class AdvancementStage extends OnceStage {
 
     private static void addComponent(ExportContext context, JsonObject target, String field, Component component) {
         target.add(field + "_names", context.componentNames(component));
-        if (component instanceof TranslatableComponent translatable) {
+        if (component instanceof TranslatableComponent) {
+            TranslatableComponent translatable = (TranslatableComponent) component;
             target.addProperty(field + "_translation_key", translatable.getKey());
         }
     }

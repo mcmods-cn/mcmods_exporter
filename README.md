@@ -4,16 +4,16 @@
 
 ## 安装与导出
 
-使用 **Java 17、Minecraft 1.18.2** 和 Architectury API 4.12.94。请按加载器选择导出器和 JEI。
+本分支支持 **Minecraft 1.16.5**，导出器使用 Java 8 字节码。两个加载器都需要 Architectury API 1.32.68。构建时使用 JDK 17。
 
-| 加载器 | 构建版本 | JEI |
+| 加载器 | 构建版本 | 配方界面 |
 | --- | --- | --- |
-| Forge | 40.3.12 | 9.7.2.1001 |
-| Fabric | Loader 0.16.14、Fabric API 0.77.0+1.18.2 | 10.2.1.1011 |
+| Forge | 36.2.42 | JEI 7.8.1.1018，必装 |
+| Fabric | Loader 0.16.14、Fabric API 0.42.0+1.16 | JEI 7 仅发布 Forge 版，Fabric 保留游戏配方与其他通用阶段 |
 
-JEI 9.7 仅发布了 Forge 版。两个加载器都支持新旧两套配方布局接口。[构建版本](gradle.properties)
+Forge 通过 JEI 7 的材料组、槽位和类别绘图回调采集界面。Fabric 的能力清单将 JEI 专属阶段标为不可用。[构建版本](gradle.properties)
 
-进入世界，等到配方、标签和 JEI 可用后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
+进入世界，等到配方、标签和对应加载器的依赖就绪后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
 
 ## 构建与验证
 
@@ -29,7 +29,7 @@ Windows PowerShell 用 `.\gradlew.bat` 执行相同的 Gradle 参数。安装 `f
 
 下载与目标提交对应的 `mcmods-exporter-<commit>` 工作流产物，解包后运行 `sha256sum -c SHA256SUMS`。1.20.1 历史提交 `e751c8b` 的 Fabric 和 Forge 发行 JAR 均通过 JDK 17 构建并由标准加载器识别。进入世界导出仍需有效的 Minecraft 会话。隔离网站已使用 Fabric 开发客户端生成的同一原包完成续传、导入、独立审核和匿名展示。[已验证的发行构建](https://github.com/mcmods-cn/mcmods_exporter/actions/runs/45390514931) · [两个发行 JAR 的哈希与联调范围](https://github.com/mcmods-cn/mcmods-cn-backend/blob/main/docs/governance.md#发行文件逐文件记录与复验) · [此前验证的源码与样本](docs/contract-validation.md#validated-source-and-artifacts)
 
-从源码启动客户端时，需要将对应加载器的 JEI 完整实现加入开发运行环境。先使用独立单人世界和目标模组生成 ZIP，再以同一文件核验后端解码与网站导入。[开发客户端、诊断与回滚](docs/contract-validation.md#producing-a-package-from-a-checkout)
+从源码启动 Forge 客户端时，需要将 JEI 7 完整实现加入开发运行环境。先使用独立单人世界和目标模组生成 ZIP，再以同一文件核验后端解码与网站导入。[开发客户端、诊断与回滚](docs/contract-validation.md#producing-a-package-from-a-checkout)
 
 ## 维护入口
 

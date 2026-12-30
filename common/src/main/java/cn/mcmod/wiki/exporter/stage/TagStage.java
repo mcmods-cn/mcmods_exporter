@@ -4,14 +4,12 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
+import net.minecraft.tags.TagCollection;
+import net.minecraft.tags.TagContainer;
 
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class TagStage extends OnceStage {
@@ -24,22 +22,14 @@ public final class TagStage extends OnceStage {
 
     @Override
     protected void run(ExportContext context) throws Exception {
-        Map<String, Registry<?>> registries = new LinkedHashMap<>();
-        Registry.REGISTRY.forEach(registry -> registries.put(registry.key().location().toString(), registry));
-        if (context.minecraft().level != null) {
-            var server = context.minecraft().getSingleplayerServer();
-            var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
-            access.registries()
-                .forEach(entry -> registries.put(entry.key().location().toString(), entry.value()));
-        }
-
+        TagContainer live = context.minecraft().getSingleplayerServer() == null
+            ? context.minecraft().getConnection().getTags()
+            : context.minecraft().getSingleplayerServer().getTags();
         JsonArray registryData = new JsonArray();
-        registries.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
-            JsonObject registryJson = exportUnknownRegistry(context, entry.getKey(), entry.getValue());
-            if (registryJson.getAsJsonArray("tags").size() > 0) {
-                registryData.add(registryJson);
-            }
-        });
+        export(context, registryData, Registry.BLOCK, live.getBlocks());
+        export(context, registryData, Registry.ENTITY_TYPE, live.getEntityTypes());
+        export(context, registryData, Registry.FLUID, live.getFluids());
+        export(context, registryData, Registry.ITEM, live.getItems());
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-tags/v1");
         root.addProperty("registry_count", registryData.size());
@@ -48,44 +38,31 @@ public final class TagStage extends OnceStage {
         context.report().addCount(ID, "registries", registryData.size());
     }
 
-    private static <T> JsonObject exportTypedRegistry(ExportContext context, String registryId, Registry<T> registry) {
+    private static <T> void export(ExportContext context, JsonArray registries, Registry<T> registry, TagCollection<T> collection) {
         JsonObject output = new JsonObject();
-        output.addProperty("registry", registryId);
+        output.addProperty("registry", registry.key().location().toString());
         JsonArray tags = new JsonArray();
-        registry.getTags().sorted(Comparator.comparing(pair -> pair.getFirst().location().toString())).forEach(pair -> {
-            TagKey<T> key = pair.getFirst();
-            HolderSet.Named<T> holders = pair.getSecond();
-            JsonObject tag = new JsonObject();
-            tag.addProperty("id", key.location().toString());
-            JsonArray values = new JsonArray();
-            for (Holder<T> holder : holders) {
-                ResourceLocation id = holder.unwrapKey().map(resourceKey -> resourceKey.location()).orElseGet(() -> registry.getKey(holder.value()));
-                if (id != null) {
-                    values.add(id.toString());
-                }
-            }
-            tag.add("values", values);
-            tag.addProperty("value_count", values.size());
-            boolean relevant = context.matches(key.location());
-            if (!relevant) {
-                for (int index = 0; index < values.size(); index++) {
-                    if (context.matches(new ResourceLocation(values.get(index).getAsString()))) {
-                        relevant = true;
-                        break;
+        collection.getAllTags().entrySet().stream()
+            .sorted(Map.Entry.comparingByKey(Comparator.comparing(ResourceLocation::toString)))
+            .forEach(entry -> {
+                ResourceLocation key = entry.getKey();
+                JsonObject tag = new JsonObject();
+                tag.addProperty("id", key.toString());
+                JsonArray values = new JsonArray();
+                boolean relevant = context.matches(key);
+                for (T value : entry.getValue().getValues()) {
+                    ResourceLocation id = registry.getKey(value);
+                    if (id != null) {
+                        values.add(id.toString());
+                        relevant |= context.matches(id);
                     }
                 }
-            }
-            if (relevant) {
-                tags.add(tag);
-            }
-        });
+                tag.add("values", values);
+                tag.addProperty("value_count", values.size());
+                if (relevant) tags.add(tag);
+            });
         output.add("tags", tags);
         output.addProperty("tag_count", tags.size());
-        return output;
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static JsonObject exportUnknownRegistry(ExportContext context, String registryId, Registry<?> registry) {
-        return exportTypedRegistry(context, registryId, (Registry) registry);
+        if (tags.size() > 0) registries.add(output);
     }
 }

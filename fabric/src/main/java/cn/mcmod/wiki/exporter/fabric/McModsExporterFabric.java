@@ -1,24 +1,21 @@
 package cn.mcmod.wiki.exporter.fabric;
 
 import cn.mcmod.wiki.exporter.ExportBootstrap;
-import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
-import cn.mcmod.wiki.exporter.stage.FabricJeiPlatform;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v1.ClientCommandManager;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
 
+import java.util.function.Consumer;
+
 public final class McModsExporterFabric implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        FabricJeiPlatform.install();
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> McModsJeiPlugin.clearRuntime());
         ClientTickEvents.END_CLIENT_TICK.register(ExportBootstrap::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ExportCoordinator.get().clientStopping());
         ClientCommandManager.DISPATCHER.register(
@@ -59,7 +56,7 @@ public final class McModsExporterFabric implements ClientModInitializer {
         );
     }
 
-    private static int start(java.util.function.Consumer<Component> notifier, String namespace, ExportProfile profile) {
+    private static int start(Consumer<Component> notifier, String namespace, ExportProfile profile) {
         return ExportBootstrap.startManual(namespace, profile, notifier) ? 1 : 0;
     }
 }

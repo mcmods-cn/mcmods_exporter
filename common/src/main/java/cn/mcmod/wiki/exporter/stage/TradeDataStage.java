@@ -2,6 +2,7 @@ package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -10,12 +11,14 @@ import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.entity.npc.VillagerTrades;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.trading.MerchantOffer;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 /**
@@ -35,7 +38,7 @@ public final class TradeDataStage extends OnceStage {
     @Override
     protected void run(ExportContext context) throws Exception {
         JsonArray professions = new JsonArray();
-        var trades = VillagerTrades.TRADES;
+        Map<VillagerProfession, Int2ObjectMap<VillagerTrades.ItemListing[]>> trades = VillagerTrades.TRADES;
         Entity trader = context.minecraft().level == null ? null : EntityType.VILLAGER.create(context.minecraft().level);
         try {
             Registry.VILLAGER_PROFESSION.entrySet().stream()
@@ -43,9 +46,9 @@ public final class TradeDataStage extends OnceStage {
                 .forEach(entry -> {
                     ResourceLocation professionId = entry.getKey().location();
                     boolean selectedProfession = context.matches(professionId);
-                    var levels = trades.getOrDefault(entry.getValue(), Int2ObjectMaps.emptyMap());
+                    Int2ObjectMap<VillagerTrades.ItemListing[]> levels = trades.getOrDefault(entry.getValue(), Int2ObjectMaps.emptyMap());
                     JsonArray levelRows = sampleLevels(context, professionId, levels, trader, selectedProfession);
-                    if (!selectedProfession && levelRows.isEmpty()) {
+                    if (!selectedProfession && levelRows.size() == 0) {
                         return;
                     }
                     JsonObject profession = baseId(professionId);
@@ -58,7 +61,7 @@ public final class TradeDataStage extends OnceStage {
                 });
         } finally {
             if (trader != null) {
-                trader.discard();
+                trader.remove();
             }
         }
 
@@ -82,7 +85,7 @@ public final class TradeDataStage extends OnceStage {
             root.add("wandering_trader", wandering);
         } finally {
             if (wanderingTrader != null) {
-                wanderingTrader.discard();
+                wanderingTrader.remove();
             }
         }
         context.writeJson("registries/villager_trades.json", root);
@@ -119,7 +122,7 @@ public final class TradeDataStage extends OnceStage {
                         }
                     }
                 }
-                if (!offers.isEmpty()) {
+                if (offers.size() > 0) {
                     JsonObject levelJson = new JsonObject();
                     levelJson.addProperty("level", level);
                     levelJson.addProperty("offer_count", offers.size());
@@ -158,7 +161,7 @@ public final class TradeDataStage extends OnceStage {
     }
 
     private static JsonObject professionNames(ExportContext context, ResourceLocation id) {
-        List<String> keys = List.of(
+        List<String> keys = ImmutableList.of(
             "entity." + id.getNamespace() + ".villager." + id.getPath().replace('/', '.'),
             "entity.minecraft.villager." + id.getPath().replace('/', '.'),
             "profession." + id.getNamespace() + "." + id.getPath().replace('/', '.')

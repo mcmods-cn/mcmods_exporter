@@ -67,7 +67,7 @@ class JeiLayoutTemplateJsonTest {
         assertFalse(emptyBinding.get("ingredient_present").getAsBoolean());
         assertFalse(emptyBinding.get("clickable").getAsBoolean());
         assertEquals("minecraft:air", emptyBinding.get("placeholder_item").getAsString());
-        assertTrue(emptyBinding.getAsJsonArray("alternatives").isEmpty());
+        assertTrue(emptyBinding.getAsJsonArray("alternatives").size() == 0);
     }
 
     @Test

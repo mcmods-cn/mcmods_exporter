@@ -83,11 +83,19 @@ def validate_capabilities(manifest, capabilities):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--export-root", type=Path, help="Unmodified, unpacked all-profile game export (no synthetic fallback)")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--jei-probe", type=Path, help="Output directory of :forge:verifyJeiFramebuffer")
+    sources.add_argument("--export-root", type=Path, help="Unmodified, unpacked all-profile game export (no synthetic fallback)")
     parser.add_argument("--expected-exporter-version", help="Producer version from the archive's provenance (defaults to the current build)")
     args = parser.parse_args()
     export_root = args.export_root.resolve() if args.export_root else None
     observations = []
+    fabric_export = False
+    if export_root:
+        try:
+            fabric_export = export_document(export_root, "manifest.json").get("loader") == "fabric"
+        except (OSError, ValueError, AttributeError):
+            pass  # The manifest checks below report malformed input.
 
     def record(name, operation):
         try:
@@ -102,12 +110,16 @@ def main():
         except Exception as error:
             observations.append({"test": name, "status": "FAIL", "reason": type(error).__name__})
 
-    def fabric_jei_entrypoint_registered():
+    def loader_jei_entrypoints():
         metadata = load(ROOT / "fabric/src/main/resources/fabric.mod.json")
-        plugins = metadata["entrypoints"].get("jei_mod_plugin", [])
-        require(plugins.count("cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin") == 1, "Fabric must register exactly one exporter JEI runtime plugin")
+        require("jei_mod_plugin" not in metadata["entrypoints"] and "jei" not in metadata["depends"],
+                "Fabric 1.16.5 must start without Forge JEI classes")
+        plugin = ROOT / "forge/src/main/java/cn/mcmod/wiki/exporter/compat/jei/McModsJeiPlugin.java"
+        require("@JeiPlugin" in plugin.read_text(encoding="utf-8"), "Missing Forge JEI runtime plugin")
+        mods = (ROOT / "forge/src/main/resources/META-INF/mods.toml").read_text(encoding="utf-8")
+        require('modId="jei"\nmandatory=true\nversionRange="[7.7,8)"' in mods, "Forge requires JEI 7")
 
-    record("fabric:exporter-jei-runtime-entrypoint", fabric_jei_entrypoint_registered)
+    record("loaders:jei-7-entrypoints", loader_jei_entrypoints)
 
     for name, (schema_file, source_file, export_file, definition) in CONTRACTS.items():
         schema = load(ROOT / "schema" / schema_file)
@@ -117,7 +129,8 @@ def main():
         expected = (schema["$defs"][definition] if definition else schema)["properties"]["schema_version"]["const"]
 
         def version_matches_source():
-            source = (ROOT / "common/src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text(encoding="utf-8")
+            module = "forge" if source_file == "JeiRecipeGuiStage.java" else "common"
+            source = (ROOT / module / "src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text(encoding="utf-8")
             versions = re.findall(r'addProperty\("schema_version",\s*"([^"]+)"\)', source)
             require(expected in versions, f"Schema {expected} has no matching runtime writer; found {versions}")
 
@@ -145,7 +158,7 @@ def main():
             require(not validator.is_valid(invalid), "Missing required version was accepted")
 
         record(name + ":reject-missing-required", rejects_missing_required)
-        if export_root and export_file:
+        if export_root and export_file and not (fabric_export and name == "jei-categories-v7"):
             record(name + ":actual-game-document", lambda: validator.validate(export_document(export_root, export_file)))
 
     # v7 introduces omission semantics. A templates-only category must never
@@ -280,17 +293,25 @@ def main():
         "A failed staging manifest was accepted as a ZIP"
     ))
 
-    if export_root:
+    jei_root = args.jei_probe.resolve() if args.jei_probe else export_root
+    if jei_root and not fabric_export:
         def validate_actual_collections():
-            categories = export_document(export_root, "recipes/jei/categories.json")
+            categories = export_document(jei_root, "recipes/jei/categories.json")
+            Draft202012Validator(load(ROOT / "schema/jei-categories.schema.json")).validate(categories)
+            if args.jei_probe:
+                require(categories["category_count"] == 1 and categories["recipe_count"] == 3,
+                        "Expected the framebuffer probe's three test presentations")
             for category in categories["categories"]:
-                templates = export_document(export_root, category["template_collection"])
-                bindings = export_document(export_root, category["recipe_collection"])
+                templates = export_document(jei_root, category["template_collection"])
+                bindings = export_document(jei_root, category["recipe_collection"])
                 template_schema.validate(templates)
                 recipe_schema.validate(bindings)
                 validate_jei_collections(category, templates, bindings)
 
-        record("jei:actual-game-referenced-template-and-binding-collections", validate_actual_collections)
+        record("jei:framebuffer-probe" if args.jei_probe else "jei:actual-game-referenced-template-and-binding-collections",
+               validate_actual_collections)
+
+    if export_root:
         record("manifest:actual-game-schema", lambda: Draft202012Validator(
             load(ROOT / "schema/manifest.schema.json")
         ).validate(export_document(export_root, "manifest.json")))
@@ -309,6 +330,9 @@ def main():
             capabilities = export_document(export_root, "compatibility/capabilities.json")
             Draft202012Validator(load(ROOT / "schema/capabilities.schema.json")).validate(capabilities)
             validate_capabilities(manifest, capabilities)
+            statuses = {row["id"]: row["status"] for row in capabilities["capabilities"]}
+            expected = "unavailable" if fabric_export else "available"
+            require(statuses.get("jei_recipe_gui") == expected, "JEI capability disagrees with the 1.16.5 loader")
 
         record("capabilities:actual-game-schema-and-environment", actual_capabilities)
 
@@ -325,7 +349,10 @@ def main():
             require(manifest["exporter_version"] == expected_version, "Manifest exporter version differs from the expected producer version")
 
         record("manifest:actual-game-complete-supported-all-profile", actual_complete_supported_export)
-    print(json.dumps({"sample_kind": "actual-game-and-synthetic" if args.export_root else "synthetic-contract-only", "results": observations}, ensure_ascii=False, indent=2))
+    sample_kind = "actual-game-and-synthetic" if args.export_root else "synthetic-contract-only"
+    if args.jei_probe:
+        sample_kind = "synthetic-jei-framebuffer-and-contracts"
+    print(json.dumps({"sample_kind": sample_kind, "results": observations}, ensure_ascii=False, indent=2))
     return int(any(row["status"] != "PASS" for row in observations))
 
 

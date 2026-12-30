@@ -37,7 +37,10 @@ allprojects {
             forRepository {
                 maven { url "https://maven.architectury.dev/" }
             }
-            filter { includeGroup("dev.architectury") }
+            filter {
+                includeGroup("dev.architectury")
+                includeGroup("me.shedaniel")
+            }
         }
         maven { url "https://maven.blamejared.com" }
         mavenCentral()
@@ -45,10 +48,12 @@ allprojects {
 
     tasks.withType(JavaCompile).configureEach {
         options.encoding = "UTF-8"
-        options.release = 17
+        options.release = 8
     }
 
     java {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
         withSourcesJar()
     }
 }

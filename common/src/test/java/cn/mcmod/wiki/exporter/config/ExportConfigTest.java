@@ -1,13 +1,15 @@
 package cn.mcmod.wiki.exporter.config;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
-
+import com.google.common.collect.ImmutableList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExportConfigTest {
-    private static final List<String> PROPERTIES = List.of(
+    private static final List<String> PROPERTIES = ImmutableList.of(
         "mcmods.export.output",
         "mcmods.export.namespaces",
         "mcmods.export.languages",
@@ -41,8 +43,8 @@ class ExportConfigTest {
 
         ExportConfig config = ExportConfig.fromSystemProperties(gameDirectory, false, "examplemod", ExportProfile.IMAGES);
 
-        assertEquals(List.of(32, 64, 128, 256), config.imageSizes());
-        assertEquals(List.of("zh_cn", "ja_jp", "en_us"), config.languages());
+        assertEquals(ImmutableList.of(32, 64, 128, 256), config.imageSizes());
+        assertEquals(ImmutableList.of("zh_cn", "ja_jp", "en_us"), config.languages());
         assertTrue(config.matchesNamespace("examplemod"));
         assertFalse(config.matchesNamespace("minecraft"));
         assertEquals(ExportProfile.IMAGES, config.profile());
@@ -72,7 +74,7 @@ class ExportConfigTest {
     void relativeLauncherGameDirectoryProducesRelativizableExportPaths(@TempDir Path temporaryDirectory) {
         System.setProperty("mcmods.export.config", temporaryDirectory.resolve("exporter.properties").toString());
         System.setProperty("mcmods.export.output", "exports/wiki");
-        Path gameDirectory = Path.of("relative-launcher-game");
+        Path gameDirectory = Paths.get("relative-launcher-game");
 
         ExportConfig config = ExportConfig.fromSystemProperties(gameDirectory, true, "auditfixture", ExportProfile.ALL);
         Path dataFile = ExportPaths.safeResolve(config.outputRoot(), "data/auditfixture/worldgen/example.json");
@@ -91,7 +93,7 @@ class ExportConfigTest {
 
         ExportConfig config = ExportConfig.fromSystemProperties(gameDirectory, false, "examplemod", ExportProfile.ALL);
 
-        assertEquals(List.of("registries", "tags", "item_icons"), List.copyOf(config.modules()));
+        assertEquals(ImmutableList.of("registries", "tags", "item_icons"), ImmutableList.copyOf(config.modules()));
         assertTrue(config.moduleEnabled("registries"));
         assertFalse(config.moduleEnabled("worldgen"));
     }
@@ -100,10 +102,8 @@ class ExportConfigTest {
     void loadsRecipeTypePoliciesFromFileAndLetsJvmPropertiesOverride(@TempDir Path gameDirectory) throws Exception {
         Path configFile = gameDirectory.resolve("config/mcmods_exporter.properties");
         Files.createDirectories(configFile.getParent());
-        Files.writeString(configFile, """
-            mcmods.export.recipeTypes.exclude=create:automatic_shaped,minecraft:smithing
-            mcmods.export.recipeTypes.templateOnly=minecraft:anvil,minecraft:smithing
-            """);
+        TestFiles.writeString(configFile, "mcmods.export.recipeTypes.exclude=create:automatic_shaped,minecraft:smithing\n"
+                + "mcmods.export.recipeTypes.templateOnly=minecraft:anvil,minecraft:smithing\n");
 
         ExportConfig fromFile = ExportConfig.fromSystemProperties(
             gameDirectory,

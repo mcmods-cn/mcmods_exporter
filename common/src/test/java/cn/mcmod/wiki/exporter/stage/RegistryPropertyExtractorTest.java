@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonObject;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -14,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class RegistryPropertyExtractorTest {
     @Test
     void normalizesVanillaMiningTags() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "minecraft:needs_iron_tool",
             "minecraft:mineable/pickaxe"
         ), true);
@@ -27,7 +28,7 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void preservesUnknownModdedTierWithoutInventingNumericLevel() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "example:mineable/hammers",
             "example:needs_osmium_tool"
         ), true);
@@ -39,7 +40,7 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void selectsHighestKnownRequiredTier() {
-        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
+        JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(ImmutableList.of(
             "minecraft:needs_stone_tool",
             "minecraft:needs_diamond_tool"
         ), true);
@@ -50,14 +51,14 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void appliesAttributeOperationsInMinecraftOrder() {
-        List<AttributeModifier> modifiers = List.of(
+        List<AttributeModifier> modifiers = ImmutableList.of(
             new AttributeModifier("addition", 2.0D, AttributeModifier.Operation.ADDITION),
             new AttributeModifier("base", 0.5D, AttributeModifier.Operation.MULTIPLY_BASE),
             new AttributeModifier("total", 0.25D, AttributeModifier.Operation.MULTIPLY_TOTAL)
         );
 
-        var attribute = new RangedAttribute("fixture.combat", 5.0D, 0.0D, 200.0D);
-        var game = new AttributeInstance(attribute, ignored -> {});
+        RangedAttribute attribute = new RangedAttribute("fixture.combat", 5.0D, 0.0D, 200.0D);
+        AttributeInstance game = new AttributeInstance(attribute, ignored -> {});
         modifiers.forEach(game::addTransientModifier);
 
         assertEquals(13.125D, game.getValue());
@@ -66,9 +67,9 @@ class RegistryPropertyExtractorTest {
 
     @Test
     void equippedDisplayUsesTheGameAttributeRangeAndSpecifiedPlayerBase() {
-        var attribute = new RangedAttribute("fixture.combat", 2.0D, 0.0D, 16.0D);
-        var addition = new AttributeModifier("addition", 14.0D, AttributeModifier.Operation.ADDITION);
-        assertEquals(16.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of(addition)));
-        assertEquals(4.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of()));
+        RangedAttribute attribute = new RangedAttribute("fixture.combat", 2.0D, 0.0D, 16.0D);
+        AttributeModifier addition = new AttributeModifier("addition", 14.0D, AttributeModifier.Operation.ADDITION);
+        assertEquals(16.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, ImmutableList.of(addition)));
+        assertEquals(4.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, ImmutableList.of()));
     }
 }

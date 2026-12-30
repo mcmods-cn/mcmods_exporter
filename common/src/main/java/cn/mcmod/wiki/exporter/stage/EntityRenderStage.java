@@ -42,7 +42,8 @@ public final class EntityRenderStage implements ExportStage {
         Entity entity = null;
         try {
             entity = entry.type.create(context.minecraft().level);
-            if (entity instanceof LivingEntity living) {
+            if (entity instanceof LivingEntity) {
+                LivingEntity living = (LivingEntity) entity;
                 for (int size : context.config().imageSizes()) {
                     OffscreenRenderer.renderEntity(
                         living,
@@ -59,7 +60,7 @@ public final class EntityRenderStage implements ExportStage {
             context.report().error(ID, entry.id, throwable);
         } finally {
             if (entity != null) {
-                entity.discard();
+                entity.remove();
             }
         }
         return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
@@ -70,6 +71,16 @@ public final class EntityRenderStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, EntityType<?> type) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final EntityType<?> type;
+
+        private Entry(ResourceLocation id, EntityType<?> type) {
+            this.id = id;
+            this.type = type;
+        }
+
+        public ResourceLocation id() { return id; }
+        public EntityType<?> type() { return type; }
     }
 }

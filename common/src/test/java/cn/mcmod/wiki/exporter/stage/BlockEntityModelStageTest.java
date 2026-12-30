@@ -1,7 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import net.minecraft.client.renderer.blockentity.BeaconRenderer;
-import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
 import net.minecraft.client.renderer.blockentity.SpawnerRenderer;
 import net.minecraft.client.renderer.blockentity.TheEndGatewayRenderer;
@@ -21,7 +21,7 @@ class BlockEntityModelStageTest {
     }
 
     private static class ReplacementBeaconRenderer extends BeaconRenderer {
-        private ReplacementBeaconRenderer(BlockEntityRendererProvider.Context context) {
+        private ReplacementBeaconRenderer(BlockEntityRenderDispatcher context) {
             super(context);
         }
     }

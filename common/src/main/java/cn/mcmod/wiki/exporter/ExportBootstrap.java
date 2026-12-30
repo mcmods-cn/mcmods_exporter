@@ -1,10 +1,10 @@
 package cn.mcmod.wiki.exporter;
 
-import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportCoordinator;
-import dev.architectury.platform.Platform;
+import cn.mcmod.wiki.exporter.task.ExportPipeline;
+import me.shedaniel.architectury.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.core.Registry;
@@ -44,7 +44,7 @@ public final class ExportBootstrap {
         }
         try {
             ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDirectory.toPath(), true, null, null);
-            if (config.moduleEnabled("jei") && McModsJeiPlugin.runtime() == null) {
+            if (config.moduleEnabled("jei") && ExportPipeline.hasJei() && !ExportPipeline.jeiAvailable()) {
                 return;
             }
             automaticStarted = ExportCoordinator.get().request(minecraft, config, automaticNotifier(minecraft));

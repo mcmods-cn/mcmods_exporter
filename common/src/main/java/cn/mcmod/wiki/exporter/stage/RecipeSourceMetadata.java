@@ -1,8 +1,8 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import com.google.gson.JsonObject;
-import dev.architectury.platform.Mod;
-import dev.architectury.platform.Platform;
+import me.shedaniel.architectury.platform.Mod;
+import me.shedaniel.architectury.platform.Platform;
 import net.minecraft.resources.ResourceLocation;
 
 /** Adds stable recipe source fields using the recipe namespace and loaded mod metadata. */

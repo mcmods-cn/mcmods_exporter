@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportReport;
+import com.google.common.collect.ImmutableSet;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
 
@@ -13,7 +14,7 @@ import java.util.TreeSet;
 
 /** Conservative, cross-version extraction of common machine-recipe scalars. */
 final class RecipeParameterExtractor {
-    private static final Set<String> EXACT_METHODS = Set.of(
+    private static final Set<String> EXACT_METHODS = ImmutableSet.of(
         "getEnergy", "getEnergyRequired", "getEnergyUsage", "getEnergyPerTick",
         "getDuration", "getTime", "getProcessingTime", "getCookTime", "getCookingTime", "getTicks",
         "getTemperature", "getMinTemperature", "getMaxTemperature", "getPressure",
@@ -56,16 +57,13 @@ final class RecipeParameterExtractor {
     }
 
     private static void addScalar(JsonObject target, String key, Object value) {
-        if (value instanceof Byte number) target.addProperty(key, number);
-        else if (value instanceof Short number) target.addProperty(key, number);
-        else if (value instanceof Integer number) target.addProperty(key, number);
-        else if (value instanceof Long number) target.addProperty(key, number);
-        else if (value instanceof Float number) target.addProperty(key, number);
-        else if (value instanceof Double number) target.addProperty(key, number);
-        else if (value instanceof Boolean bool) target.addProperty(key, bool);
-        else if (value instanceof String string) target.addProperty(key, string);
-        else if (value instanceof Enum<?> enumeration) target.addProperty(key, enumeration.name().toLowerCase(Locale.ROOT));
-        else if (value instanceof ResourceLocation id) target.addProperty(key, id.toString());
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer
+            || value instanceof Long || value instanceof Float || value instanceof Double) {
+            target.addProperty(key, (Number) value);
+        } else if (value instanceof Boolean) target.addProperty(key, (Boolean) value);
+        else if (value instanceof String) target.addProperty(key, (String) value);
+        else if (value instanceof Enum<?>) target.addProperty(key, ((Enum<?>) value).name().toLowerCase(Locale.ROOT));
+        else if (value instanceof ResourceLocation) target.addProperty(key, value.toString());
         else if (value != null && value.getClass().getSimpleName().equals("FloatingLong")) {
             target.addProperty(key, value.toString());
         }

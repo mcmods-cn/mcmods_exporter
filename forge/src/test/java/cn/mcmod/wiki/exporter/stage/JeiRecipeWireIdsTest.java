@@ -1,6 +1,5 @@
 package cn.mcmod.wiki.exporter.stage;
 
-import mezz.jei.api.recipe.RecipeType;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -17,7 +16,7 @@ class JeiRecipeWireIdsTest {
         Locale original = Locale.getDefault(Locale.Category.FORMAT);
         try {
             Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-SA"));
-            var category = new RecipeType<>(new ResourceLocation("fixture", "generated"), Object.class);
+            ResourceLocation category = new ResourceLocation("fixture", "generated");
             assertEquals("fixture:generated/__generated/recipe_000027",
                 JeiRecipeGuiStage.generatedRecipeId(category, 27).toString());
         } finally {

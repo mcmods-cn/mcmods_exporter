@@ -31,12 +31,12 @@ final class JeiIngredientPolicy {
     }
 
     static String mekanismChemicalType(String ingredientClassName) {
-        return switch (ingredientClassName) {
-            case MEKANISM_GAS_STACK -> "gas";
-            case MEKANISM_INFUSION_STACK -> "infuse_type";
-            case MEKANISM_PIGMENT_STACK -> "pigment";
-            case MEKANISM_SLURRY_STACK -> "slurry";
-            default -> ingredientClassName.startsWith(MEKANISM_CHEMICAL_PREFIX) ? "unknown" : null;
-        };
+        switch (ingredientClassName) {
+            case MEKANISM_GAS_STACK: return "gas";
+            case MEKANISM_INFUSION_STACK: return "infuse_type";
+            case MEKANISM_PIGMENT_STACK: return "pigment";
+            case MEKANISM_SLURRY_STACK: return "slurry";
+            default: return ingredientClassName.startsWith(MEKANISM_CHEMICAL_PREFIX) ? "unknown" : null;
+        }
     }
 }

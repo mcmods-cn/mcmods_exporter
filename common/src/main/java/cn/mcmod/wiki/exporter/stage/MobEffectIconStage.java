@@ -5,7 +5,6 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.gui.GuiComponent;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Registry;
@@ -52,7 +51,7 @@ public final class MobEffectIconStage implements ExportStage {
                     LOGICAL_ICON_SIZE,
                     ExportPaths.idFile(context.root(), "icons/mob_effects", size, entry.id(), ".png"),
                     pose -> {
-                        RenderSystem.setShaderTexture(0, sprite.atlas().location());
+                        context.minecraft().getTextureManager().bind(sprite.atlas().location());
                         GuiComponent.blit(pose, 0, 0, 0, LOGICAL_ICON_SIZE, LOGICAL_ICON_SIZE, sprite);
                     }
                 );
@@ -70,6 +69,16 @@ public final class MobEffectIconStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, MobEffect effect) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final MobEffect effect;
+
+        private Entry(ResourceLocation id, MobEffect effect) {
+            this.id = id;
+            this.effect = effect;
+        }
+
+        public ResourceLocation id() { return id; }
+        public MobEffect effect() { return effect; }
     }
 }

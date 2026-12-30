@@ -23,7 +23,7 @@ class RecipeParameterExtractorTest {
 
     @Test
     void optionalGetterFailureKeepsOtherScalars() {
-        var recipe = new RecipeWithUnavailableEnergy(() -> {
+        RecipeWithUnavailableEnergy recipe = new RecipeWithUnavailableEnergy(() -> {
             throw new IllegalStateException("The machine is not running");
         });
 
@@ -36,7 +36,7 @@ class RecipeParameterExtractorTest {
     @Test
     void reflectedGetterPropagatesFatalVmError() {
         InternalError failure = new InternalError("Fixture VM failure");
-        var recipe = new RecipeWithUnavailableEnergy(() -> { throw failure; });
+        RecipeWithUnavailableEnergy recipe = new RecipeWithUnavailableEnergy(() -> { throw failure; });
 
         assertSame(failure, assertThrows(InternalError.class, () -> RecipeParameterExtractor.extract(recipe)));
     }
@@ -44,7 +44,7 @@ class RecipeParameterExtractorTest {
     @Test
     void reflectedGetterPropagatesThreadDeath() {
         ThreadDeath failure = new ThreadDeath();
-        var recipe = new RecipeWithUnavailableEnergy(() -> { throw failure; });
+        RecipeWithUnavailableEnergy recipe = new RecipeWithUnavailableEnergy(() -> { throw failure; });
 
         assertSame(failure, assertThrows(ThreadDeath.class, () -> RecipeParameterExtractor.extract(recipe)));
     }
@@ -52,7 +52,7 @@ class RecipeParameterExtractorTest {
     @Test
     void reflectedGetterCannotHideAFatalCloseFailureUnderAnIoError() {
         InternalError failure = new InternalError("Fixture VM failure at close");
-        var recipe = new RecipeWithUnavailableEnergy(() -> {
+        RecipeWithUnavailableEnergy recipe = new RecipeWithUnavailableEnergy(() -> {
             try (Closeable reading = () -> { throw failure; }) {
                 throw new IOException("Could not read energy data");
             }

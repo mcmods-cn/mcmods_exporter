@@ -1,5 +1,8 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -47,7 +50,7 @@ final class JeiRecipeSelection {
                 .min(Comparator
                     .comparingInt(JeiRecipeSelection::presentationPriority)
                     .thenComparingInt(Candidate::ordinal))
-                .orElseThrow();
+                .orElseThrow(IllegalStateException::new);
             for (Candidate candidate : group) {
                 if (candidate.ordinal() != preferred.ordinal()) {
                     exclusions.put(candidate.ordinal(), DUPLICATE_RECIPE_ID);
@@ -61,7 +64,7 @@ final class JeiRecipeSelection {
                 included.add(candidate.ordinal());
             }
         }
-        return new Result(Set.copyOf(included), Map.copyOf(exclusions));
+        return new Result(ImmutableSet.copyOf(included), ImmutableMap.copyOf(exclusions));
     }
 
     private static int presentationPriority(Candidate candidate) {
@@ -92,15 +95,52 @@ final class JeiRecipeSelection {
         return separator > 0 ? id.substring(0, separator) : id;
     }
 
-    record Candidate(
-        int ordinal,
-        String presentationRecipeTypeId,
-        String recipeId,
-        boolean canonicalRecipeId,
-        String underlyingRecipeTypeId
-    ) {
+    static final class Candidate {
+        private final int ordinal;
+        private final String presentationRecipeTypeId;
+        private final String recipeId;
+        private final boolean canonicalRecipeId;
+        private final String underlyingRecipeTypeId;
+
+        Candidate(int ordinal, String presentationRecipeTypeId, String recipeId, boolean canonicalRecipeId, String underlyingRecipeTypeId) {
+            this.ordinal = ordinal;
+            this.presentationRecipeTypeId = presentationRecipeTypeId;
+            this.recipeId = recipeId;
+            this.canonicalRecipeId = canonicalRecipeId;
+            this.underlyingRecipeTypeId = underlyingRecipeTypeId;
+        }
+
+        public int ordinal() { return ordinal; }
+        public String presentationRecipeTypeId() { return presentationRecipeTypeId; }
+        public String recipeId() { return recipeId; }
+        public boolean canonicalRecipeId() { return canonicalRecipeId; }
+        public String underlyingRecipeTypeId() { return underlyingRecipeTypeId; }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof Candidate)) return false;
+            Candidate other = (Candidate) value;
+            return Objects.equals(ordinal, other.ordinal)
+                && Objects.equals(presentationRecipeTypeId, other.presentationRecipeTypeId)
+                && Objects.equals(recipeId, other.recipeId)
+                && Objects.equals(canonicalRecipeId, other.canonicalRecipeId)
+                && Objects.equals(underlyingRecipeTypeId, other.underlyingRecipeTypeId);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(ordinal, presentationRecipeTypeId, recipeId, canonicalRecipeId, underlyingRecipeTypeId);
+        }
     }
 
-    record Result(Set<Integer> includedOrdinals, Map<Integer, String> exclusions) {
+    static final class Result {
+        private final Set<Integer> includedOrdinals;
+        private final Map<Integer, String> exclusions;
+
+        Result(Set<Integer> includedOrdinals, Map<Integer, String> exclusions) {
+            this.includedOrdinals = includedOrdinals;
+            this.exclusions = exclusions;
+        }
+
+        public Set<Integer> includedOrdinals() { return includedOrdinals; }
+        public Map<Integer, String> exclusions() { return exclusions; }
     }
 }

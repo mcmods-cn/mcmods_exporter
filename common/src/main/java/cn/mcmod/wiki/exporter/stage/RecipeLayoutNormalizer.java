@@ -8,6 +8,8 @@ import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 
+import java.util.Objects;
+
 /** Normalizes Minecraft recipe implementations into stable website-facing layout semantics. */
 final class RecipeLayoutNormalizer {
     private static final String CRAFTING_TYPE = "minecraft:crafting";
@@ -18,10 +20,11 @@ final class RecipeLayoutNormalizer {
     }
 
     static void write(JsonObject target, Object recipeLike) {
-        if (!(recipeLike instanceof Recipe<?> recipe)) {
+        if (!(recipeLike instanceof Recipe<?>)) {
             write(target, new NormalizedLayout("unknown", null, "unavailable"));
             return;
         }
+        Recipe<?> recipe = (Recipe<?>) recipeLike;
 
         ResourceLocation type = Registry.RECIPE_TYPE.getKey(recipe.getType());
         ResourceLocation serializer = Registry.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
@@ -76,6 +79,31 @@ final class RecipeLayoutNormalizer {
         target.addProperty("layout_classification_source", layout.source());
     }
 
-    record NormalizedLayout(String kind, Boolean ordered, String source) {
+    static final class NormalizedLayout {
+        private final String kind;
+        private final Boolean ordered;
+        private final String source;
+
+        NormalizedLayout(String kind, Boolean ordered, String source) {
+            this.kind = kind;
+            this.ordered = ordered;
+            this.source = source;
+        }
+
+        public String kind() { return kind; }
+        public Boolean ordered() { return ordered; }
+        public String source() { return source; }
+
+        @Override public boolean equals(Object value) {
+            if (!(value instanceof NormalizedLayout)) return false;
+            NormalizedLayout other = (NormalizedLayout) value;
+            return Objects.equals(kind, other.kind)
+                && Objects.equals(ordered, other.ordered)
+                && Objects.equals(source, other.source);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(kind, ordered, source);
+        }
     }
 }

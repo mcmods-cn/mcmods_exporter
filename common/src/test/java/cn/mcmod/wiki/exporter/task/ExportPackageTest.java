@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.task;
 
+import cn.mcmod.wiki.exporter.TestFiles;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class ExportPackageTest {
     @Test
     void successfulPublicationReleasesStagingBeforeFinalizationCompletes(@TempDir Path root) throws Exception {
-        var destination = ExportArchives.reserve(root, "success");
-        Files.writeString(destination.staging().resolve("fixture.json"), "{}");
-        var packaging = new ExportPackage(destination);
+        ExportArchives.Destination destination = ExportArchives.reserve(root, "success");
+        TestFiles.writeString(destination.staging().resolve("fixture.json"), "{}");
+        ExportPackage packaging = new ExportPackage(destination);
         packaging.prepare("{\"status\":\"complete\"}");
         waitForPreparation(packaging);
 
@@ -31,20 +33,20 @@ class ExportPackageTest {
         packaging.awaitFinalization();
 
         assertFalse(Files.exists(destination.staging()));
-        try (var zip = new ZipFile(destination.archive().toFile())) {
+        try (ZipFile zip = new ZipFile(destination.archive().toFile())) {
             assertNotNull(zip.getEntry("manifest.json"));
             assertNotNull(zip.getEntry("fixture.json"));
         }
-        try (var entries = Files.list(root)) {
+        try (Stream<Path> entries = Files.list(root)) {
             assertEquals(1, entries.count());
         }
     }
 
     @Test
     void cancellationAfterPreparationRetainsOnlyOriginalSourcesAndCancelledManifest(@TempDir Path root) throws Exception {
-        var destination = ExportArchives.reserve(root, "cancel");
-        Path fixture = Files.writeString(destination.staging().resolve("fixture.json"), "{\"fixture\":true}");
-        var packaging = new ExportPackage(destination);
+        ExportArchives.Destination destination = ExportArchives.reserve(root, "cancel");
+        Path fixture = TestFiles.writeString(destination.staging().resolve("fixture.json"), "{\"fixture\":true}");
+        ExportPackage packaging = new ExportPackage(destination);
         packaging.prepare("{\"status\":\"complete\"}");
         waitForPreparation(packaging);
 
@@ -53,30 +55,30 @@ class ExportPackageTest {
         packaging.awaitFinalization();
 
         assertFalse(Files.exists(destination.archive()));
-        assertEquals(cancelled, Files.readString(destination.staging().resolve("manifest.json")));
-        assertEquals("{\"fixture\":true}", Files.readString(fixture));
-        try (var entries = Files.list(root)) {
+        assertEquals(cancelled, TestFiles.readString(destination.staging().resolve("manifest.json")));
+        assertEquals("{\"fixture\":true}", TestFiles.readString(fixture));
+        try (Stream<Path> entries = Files.list(root)) {
             assertEquals(1, entries.count());
         }
     }
 
     @Test
     void rejectedPublicationKeepsExistingArchiveAndFailedManifest(@TempDir Path root) throws Exception {
-        var destination = ExportArchives.reserve(root, "failed");
-        Files.writeString(destination.staging().resolve("fixture.json"), "{}");
-        var packaging = new ExportPackage(destination);
+        ExportArchives.Destination destination = ExportArchives.reserve(root, "failed");
+        TestFiles.writeString(destination.staging().resolve("fixture.json"), "{}");
+        ExportPackage packaging = new ExportPackage(destination);
         packaging.prepare("{\"status\":\"complete\"}");
         waitForPreparation(packaging);
 
-        Files.writeString(destination.archive(), "existing output");
+        TestFiles.writeString(destination.archive(), "existing output");
         assertThrows(FileAlreadyExistsException.class, packaging::publish);
         String failed = "{\"status\":\"failed\"}";
         packaging.retain(failed);
         packaging.awaitFinalization();
 
-        assertEquals("existing output", Files.readString(destination.archive()));
-        assertEquals(failed, Files.readString(destination.staging().resolve("manifest.json")));
-        try (var entries = Files.list(root)) {
+        assertEquals("existing output", TestFiles.readString(destination.archive()));
+        assertEquals(failed, TestFiles.readString(destination.staging().resolve("manifest.json")));
+        try (Stream<Path> entries = Files.list(root)) {
             assertEquals(2, entries.count());
         }
     }

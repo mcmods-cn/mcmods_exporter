@@ -4,7 +4,6 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
@@ -13,7 +12,6 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 
@@ -50,7 +48,7 @@ public final class ContentAssociationStage extends OnceStage {
             try {
                 ResourceLocation id = tabId(tab.getRecipeFolderName(), tab.getId());
                 NonNullList<ItemStack> contents = NonNullList.create();
-                // The 1.18.2 saved hotbar is personal client state. Its fillItemList always throws.
+                // The 1.16.5 saved hotbar is personal client state. Its fillItemList always throws.
                 if (tab != CreativeModeTab.TAB_HOTBAR) tab.fillItemList(contents);
                 boolean selectedTab = context.matches(id);
                 List<ItemStack> visibleItems = new ArrayList<>();
@@ -60,7 +58,7 @@ public final class ContentAssociationStage extends OnceStage {
                         visibleItems.add(stack);
                     }
                 }
-                if (!selectedTab && visibleItems.isEmpty()) {
+                if (!selectedTab && visibleItems.size() == 0) {
                     continue;
                 }
                 JsonObject json = baseId(id);
@@ -93,7 +91,7 @@ public final class ContentAssociationStage extends OnceStage {
             id = id.substring(0, dot) + ":" + id.substring(dot + 1);
         }
         ResourceLocation parsed = ResourceLocation.tryParse(id);
-        return parsed == null || parsed.getPath().isBlank()
+        return parsed == null || parsed.getPath().trim().isEmpty()
             ? new ResourceLocation("mcmods_exporter", "tab_" + index) : parsed;
     }
 
@@ -103,19 +101,20 @@ public final class ContentAssociationStage extends OnceStage {
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> {
                 Block block = entry.getValue();
-                if (!(block instanceof EntityBlock entityBlock)) {
+                if (!BlockPlatform.supports(context, ID, block)) {
                     return;
                 }
                 BlockEntity blockEntity = null;
                 try {
-                    blockEntity = entityBlock.newBlockEntity(BlockPos.ZERO, block.defaultBlockState());
+                    blockEntity = BlockPlatform.instance.create(block, context.minecraft().level);
                     if (blockEntity == null) {
                         return;
                     }
                     BlockEntityType<?> type = blockEntity.getType();
                     MachineEntry machine = associations.computeIfAbsent(type, ignored -> new MachineEntry());
                     MachineBlock machineBlock = new MachineBlock(entry.getKey().location());
-                    if (blockEntity instanceof MenuProvider provider) {
+                    if (blockEntity instanceof MenuProvider) {
+                        MenuProvider provider = (MenuProvider) blockEntity;
                         machineBlock.menuProvider = true;
                         machineBlock.menuNames = context.componentNames(provider.getDisplayName());
                     }

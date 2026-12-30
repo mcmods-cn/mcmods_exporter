@@ -50,22 +50,24 @@ public final class EntityModelStage implements ExportStage {
         Entity entity = null;
         try {
             entity = entry.type.create(context.minecraft().level);
-            if (!(entity instanceof LivingEntity living)) {
+            if (!(entity instanceof LivingEntity)) {
                 context.report().addCount(ID, "not_living", 1);
                 return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
             }
+            LivingEntity living = (LivingEntity) entity;
             EntityRenderer<? super LivingEntity> renderer = context.minecraft().getEntityRenderDispatcher().getRenderer(living);
-            if (!(renderer instanceof LivingEntityRenderer<?, ?> livingRenderer)) {
+            if (!(renderer instanceof LivingEntityRenderer<?, ?>)) {
                 context.report().addCount(ID, "unsupported_renderer", 1);
                 return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
             }
+            LivingEntityRenderer<?, ?> livingRenderer = (LivingEntityRenderer<?, ?>) renderer;
             capture(context, entry.id, living, renderer, livingRenderer);
             context.report().addCount(ID, "models", 1);
         } catch (Throwable throwable) {
             context.report().error(ID, entry.id, throwable);
         } finally {
             if (entity != null) {
-                entity.discard();
+                entity.remove();
             }
         }
         return index >= entries.size() ? StageResult.DONE : StageResult.MORE_WORK;
@@ -108,6 +110,16 @@ public final class EntityModelStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, EntityType<?> type) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final EntityType<?> type;
+
+        private Entry(ResourceLocation id, EntityType<?> type) {
+            this.id = id;
+            this.type = type;
+        }
+
+        public ResourceLocation id() { return id; }
+        public EntityType<?> type() { return type; }
     }
 }

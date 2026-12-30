@@ -4,24 +4,24 @@
   "version": "${version}",
   "name": "mcmods_exporter",
   "description": "将模组注册表、语言、标签、配方、进度、资源和渲染图导出为网站可读取的规范格式。",
-  "authors": ["MC百科工具链"],
+  "authors": [
+    "MC百科工具链"
+  ],
   "license": "MIT",
   "environment": "client",
-  "mixins": ["mcmods_exporter.mixins.json"],
+  "mixins": [
+    "mcmods_exporter.mixins.json"
+  ],
   "entrypoints": {
     "client": [
       "cn.mcmod.wiki.exporter.fabric.McModsExporterFabric"
-    ],
-    "jei_mod_plugin": [
-      "cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin"
     ]
   },
   "depends": {
     "fabricloader": ">=0.14.23",
-    "fabric-api": "*",
-    "minecraft": "1.18.2",
-    "java": ">=17",
-    "architectury": ">=4.12.94 <5",
-    "jei": ">=10.2.1 <10.8"
+    "fabric": "*",
+    "architectury": ">=1.32.68 <2",
+    "minecraft": "1.16.5",
+    "java": ">=8"
   }
 }

@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -14,18 +15,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class WorldgenDataStageTest {
     @Test
     void normalizesTopLevelStructureDefinitionForWebsiteImport() {
-        JsonObject definition = JsonParser.parseString("""
-            {
-              "type": "minecraft:jigsaw",
-              "biomes": "#minecraft:has_structure/village_desert",
-              "step": "surface_structures",
-              "terrain_adaptation": "beard_thin",
-              "start_pool": "minecraft:village/desert/town_centers",
-              "size": 6,
-              "start_height": {"absolute": 0},
-              "max_distance_from_center": 80
-            }
-            """).getAsJsonObject();
+        JsonObject definition = new JsonParser().parse("{\n"
+                + "  \"type\": \"minecraft:jigsaw\",\n"
+                + "  \"biomes\": \"#minecraft:has_structure/village_desert\",\n"
+                + "  \"step\": \"surface_structures\",\n"
+                + "  \"terrain_adaptation\": \"beard_thin\",\n"
+                + "  \"start_pool\": \"minecraft:village/desert/town_centers\",\n"
+                + "  \"size\": 6,\n"
+                + "  \"start_height\": {\"absolute\": 0},\n"
+                + "  \"max_distance_from_center\": 80\n"
+                + "}\n").getAsJsonObject();
 
         JsonObject summary = WorldgenDataStage.summarizeStructureDefinition(definition);
 
@@ -40,10 +39,8 @@ class WorldgenDataStageTest {
 
     @Test
     void readsJigsawSettingsFromConfiguredStructureFeature() {
-        var summary = WorldgenDataStage.summarizeStructureDefinition(JsonParser.parseString("""
-            {"type":"minecraft:village", "config":{"start_pool":"minecraft:village/plains/town_centers","size":6},
-             "biomes":"#minecraft:has_structure/village_plains"}
-            """));
+        JsonObject summary = WorldgenDataStage.summarizeStructureDefinition(new JsonParser().parse("{\"type\":\"minecraft:village\", \"config\":{\"start_pool\":\"minecraft:village/plains/town_centers\",\"size\":6},\n"
+                + " \"biomes\":\"#minecraft:has_structure/village_plains\"}\n"));
         assertEquals("minecraft:village", summary.get("structure_type").getAsString());
         assertEquals("minecraft:village/plains/town_centers", summary.get("start_pool").getAsString());
         assertEquals(6, summary.get("jigsaw_size").getAsInt());
@@ -51,19 +48,17 @@ class WorldgenDataStageTest {
 
     @Test
     void nestsStructureSetPlacementUnderReferencedTopLevelStructures() {
-        JsonObject definition = JsonParser.parseString("""
-            {
-              "structures": [
-                {"structure": "minecraft:village_desert", "weight": 1},
-                {"structure": "minecraft:village_plains", "weight": 2}
-              ],
-              "placement": {
-                "type": "minecraft:random_spread",
-                "spacing": 34,
-                "separation": 8
-              }
-            }
-            """).getAsJsonObject();
+        JsonObject definition = new JsonParser().parse("{\n"
+                + "  \"structures\": [\n"
+                + "    {\"structure\": \"minecraft:village_desert\", \"weight\": 1},\n"
+                + "    {\"structure\": \"minecraft:village_plains\", \"weight\": 2}\n"
+                + "  ],\n"
+                + "  \"placement\": {\n"
+                + "    \"type\": \"minecraft:random_spread\",\n"
+                + "    \"spacing\": 34,\n"
+                + "    \"separation\": 8\n"
+                + "  }\n"
+                + "}\n").getAsJsonObject();
         Map<String, JsonArray> references = new TreeMap<>();
 
         WorldgenDataStage.addStructureSetReferences(
@@ -81,48 +76,44 @@ class WorldgenDataStageTest {
 
     @Test
     void normalizesPlacedAndConfiguredOreIntoOneCatalogEntry() {
-        JsonObject placed = JsonParser.parseString("""
-            {
-              "feature": "example:tin_ore",
-              "placement": [
-                {"type": "minecraft:count", "count": 12},
-                {
-                  "type": "minecraft:height_range",
-                  "height": {
-                    "type": "minecraft:uniform",
-                    "min_inclusive": {"absolute": -32},
-                    "max_inclusive": {"absolute": 64}
-                  }
-                },
-                {"type": "minecraft:biome"}
-              ]
-            }
-            """).getAsJsonObject();
-        JsonObject configured = JsonParser.parseString("""
-            {
-              "type": "minecraft:ore",
-              "config": {
-                "size": 9,
-                "discard_chance_on_air_exposure": 0.25,
-                "targets": [
-                  {
-                    "target": {
-                      "predicate_type": "minecraft:tag_match",
-                      "tag": "minecraft:stone_ore_replaceables"
-                    },
-                    "state": {"Name": "example:tin_ore"}
-                  },
-                  {
-                    "target": {
-                      "predicate_type": "minecraft:tag_match",
-                      "tag": "minecraft:deepslate_ore_replaceables"
-                    },
-                    "state": {"Name": "example:deepslate_tin_ore"}
-                  }
-                ]
-              }
-            }
-            """).getAsJsonObject();
+        JsonObject placed = new JsonParser().parse("{\n"
+                + "  \"feature\": \"example:tin_ore\",\n"
+                + "  \"placement\": [\n"
+                + "    {\"type\": \"minecraft:count\", \"count\": 12},\n"
+                + "    {\n"
+                + "      \"type\": \"minecraft:height_range\",\n"
+                + "      \"height\": {\n"
+                + "        \"type\": \"minecraft:uniform\",\n"
+                + "        \"min_inclusive\": {\"absolute\": -32},\n"
+                + "        \"max_inclusive\": {\"absolute\": 64}\n"
+                + "      }\n"
+                + "    },\n"
+                + "    {\"type\": \"minecraft:biome\"}\n"
+                + "  ]\n"
+                + "}\n").getAsJsonObject();
+        JsonObject configured = new JsonParser().parse("{\n"
+                + "  \"type\": \"minecraft:ore\",\n"
+                + "  \"config\": {\n"
+                + "    \"size\": 9,\n"
+                + "    \"discard_chance_on_air_exposure\": 0.25,\n"
+                + "    \"targets\": [\n"
+                + "      {\n"
+                + "        \"target\": {\n"
+                + "          \"predicate_type\": \"minecraft:tag_match\",\n"
+                + "          \"tag\": \"minecraft:stone_ore_replaceables\"\n"
+                + "        },\n"
+                + "        \"state\": {\"Name\": \"example:tin_ore\"}\n"
+                + "      },\n"
+                + "      {\n"
+                + "        \"target\": {\n"
+                + "          \"predicate_type\": \"minecraft:tag_match\",\n"
+                + "          \"tag\": \"minecraft:deepslate_ore_replaceables\"\n"
+                + "        },\n"
+                + "        \"state\": {\"Name\": \"example:deepslate_tin_ore\"}\n"
+                + "      }\n"
+                + "    ]\n"
+                + "  }\n"
+                + "}\n").getAsJsonObject();
 
         JsonObject summary = WorldgenDataStage.summarizePlacedFeature(placed, configured);
 
@@ -147,53 +138,49 @@ class WorldgenDataStageTest {
 
     @Test
     void normalizesLootPoolsAndNestedEntriesForWebsiteRendering() {
-        JsonObject definition = JsonParser.parseString("""
-            {
-              "type": "minecraft:chest",
-              "pools": [
-                {
-                  "rolls": 2,
-                  "bonus_rolls": 0,
-                  "conditions": [
-                    {"condition": "minecraft:random_chance", "chance": 0.75}
-                  ],
-                  "entries": [
-                    {
-                      "type": "minecraft:item",
-                      "name": "minecraft:diamond",
-                      "weight": 2,
-                      "functions": [
-                        {"function": "minecraft:set_count", "count": 3}
-                      ]
-                    },
-                    {
-                      "type": "minecraft:alternatives",
-                      "children": [
-                        {"type": "minecraft:tag", "name": "minecraft:planks"},
-                        {"type": "minecraft:loot_table", "value": "example:nested"}
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-            """).getAsJsonObject();
-        JsonObject nested = JsonParser.parseString("""
-            {
-              "pools": [
-                {
-                  "rolls": 1,
-                  "entries": [
-                    {"type": "minecraft:item", "name": "minecraft:gold_ingot"}
-                  ]
-                }
-              ]
-            }
-            """).getAsJsonObject();
+        JsonObject definition = new JsonParser().parse("{\n"
+                + "  \"type\": \"minecraft:chest\",\n"
+                + "  \"pools\": [\n"
+                + "    {\n"
+                + "      \"rolls\": 2,\n"
+                + "      \"bonus_rolls\": 0,\n"
+                + "      \"conditions\": [\n"
+                + "        {\"condition\": \"minecraft:random_chance\", \"chance\": 0.75}\n"
+                + "      ],\n"
+                + "      \"entries\": [\n"
+                + "        {\n"
+                + "          \"type\": \"minecraft:item\",\n"
+                + "          \"name\": \"minecraft:diamond\",\n"
+                + "          \"weight\": 2,\n"
+                + "          \"functions\": [\n"
+                + "            {\"function\": \"minecraft:set_count\", \"count\": 3}\n"
+                + "          ]\n"
+                + "        },\n"
+                + "        {\n"
+                + "          \"type\": \"minecraft:alternatives\",\n"
+                + "          \"children\": [\n"
+                + "            {\"type\": \"minecraft:tag\", \"name\": \"minecraft:planks\"},\n"
+                + "            {\"type\": \"minecraft:loot_table\", \"value\": \"example:nested\"}\n"
+                + "          ]\n"
+                + "        }\n"
+                + "      ]\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}\n").getAsJsonObject();
+        JsonObject nested = new JsonParser().parse("{\n"
+                + "  \"pools\": [\n"
+                + "    {\n"
+                + "      \"rolls\": 1,\n"
+                + "      \"entries\": [\n"
+                + "        {\"type\": \"minecraft:item\", \"name\": \"minecraft:gold_ingot\"}\n"
+                + "      ]\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}\n").getAsJsonObject();
 
         JsonArray pools = WorldgenDataStage.normalizeLootPools(
             definition,
-            Map.of("example:nested", nested)
+            ImmutableMap.of("example:nested", nested)
         );
 
         assertEquals(1, pools.size());

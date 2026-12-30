@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.mixin.ChestPartsAccess;
 import cn.mcmod.wiki.exporter.render.ObjVertexConsumer;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
@@ -12,20 +13,19 @@ import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.blockentity.BeaconRenderer;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
 import net.minecraft.client.renderer.blockentity.SpawnerRenderer;
 import net.minecraft.client.renderer.blockentity.TheEndGatewayRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /** Exports UV-complete meshes and source textures for specially rendered block entities. */
 public final class BlockEntityModelStage implements ExportStage {
@@ -59,12 +60,11 @@ public final class BlockEntityModelStage implements ExportStage {
         outputWritten = false;
         Registry.BLOCK.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
-            .filter(entry -> entry.getValue() instanceof EntityBlock)
+            .filter(entry -> BlockPlatform.supports(context, ID, entry.getValue()))
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> entries.add(new Entry(
                 entry.getKey().location(),
-                entry.getValue(),
-                (EntityBlock) entry.getValue()
+                entry.getValue()
             )));
     }
 
@@ -77,13 +77,12 @@ public final class BlockEntityModelStage implements ExportStage {
         Entry entry = entries.get(index++);
         BlockEntity blockEntity = null;
         try {
-            blockEntity = entry.factory.newBlockEntity(BlockPos.ZERO, entry.block.defaultBlockState());
+            blockEntity = BlockPlatform.instance.create(entry.block, context.minecraft().level);
             if (blockEntity == null) {
                 context.report().addCount(ID, "construction_unavailable", 1);
                 return finishIfNeeded(context);
             }
-            BlockEntityRenderer<?> renderer = context.minecraft()
-                .getBlockEntityRenderDispatcher()
+            BlockEntityRenderer<?> renderer = BlockEntityRenderDispatcher.instance
                 .getRenderer(blockEntity);
             List<BlockEntityTextureResolver.TextureReference> textures =
                 BlockEntityTextureResolver.resolve(blockEntity, renderer);
@@ -94,7 +93,7 @@ public final class BlockEntityModelStage implements ExportStage {
                     context,
                     entry.id,
                     "single",
-                    ChestRenderer.createSingleBodyLayer(),
+                    (ChestPartsAccess) renderer,
                     textures
                 ));
                 json.addProperty("model_source", "minecraft_chest_layer");
@@ -103,21 +102,21 @@ public final class BlockEntityModelStage implements ExportStage {
                     context,
                     entry.id,
                     "single",
-                    ChestRenderer.createSingleBodyLayer(),
+                    (ChestPartsAccess) renderer,
                     textures
                 ));
                 variants.add(captureLayerVariant(
                     context,
                     entry.id,
                     "left",
-                    ChestRenderer.createDoubleBodyLeftLayer(),
+                    (ChestPartsAccess) renderer,
                     textures
                 ));
                 variants.add(captureLayerVariant(
                     context,
                     entry.id,
                     "right",
-                    ChestRenderer.createDoubleBodyRightLayer(),
+                    (ChestPartsAccess) renderer,
                     textures
                 ));
                 json.addProperty("model_source", "minecraft_chest_layer");
@@ -131,7 +130,7 @@ public final class BlockEntityModelStage implements ExportStage {
                 json.addProperty("model_source", "renderer_unavailable");
             }
             json.addProperty("variant_count", variants.size());
-            json.addProperty("model_available", !variants.isEmpty());
+            json.addProperty("model_available", variants.size() > 0);
             json.add("variants", variants);
             exported.add(json);
             context.report().addCount(ID, "block_entities", 1);
@@ -150,21 +149,41 @@ public final class BlockEntityModelStage implements ExportStage {
         return StageResult.MORE_WORK;
     }
 
+    // The pre-layer renderer owns its nine textured parts. Restore the animated lid
+    // and lock angles after sampling the closed pose, including on failed captures.
+    static ObjVertexConsumer captureChest(ChestPartsAccess chest, String variant) {
+        ModelPart[] parts;
+        switch (variant) {
+            case "left":
+                parts = new ModelPart[]{chest.mcmods$doubleLeftBottom(), chest.mcmods$doubleLeftLid(), chest.mcmods$doubleLeftLock()};
+                break;
+            case "right":
+                parts = new ModelPart[]{chest.mcmods$doubleRightBottom(), chest.mcmods$doubleRightLid(), chest.mcmods$doubleRightLock()};
+                break;
+            default:
+                parts = new ModelPart[]{chest.mcmods$bottom(), chest.mcmods$lid(), chest.mcmods$lock()};
+        }
+        ObjVertexConsumer consumer = new ObjVertexConsumer();
+        for (ModelPart part : parts) {
+            float angle = part.xRot;
+            try {
+                part.xRot = 0;
+                part.render(new PoseStack(), consumer, LightTexture.pack(15, 15), OverlayTexture.NO_OVERLAY);
+            } finally {
+                part.xRot = angle;
+            }
+        }
+        return consumer;
+    }
+
     private static JsonObject captureLayerVariant(
         ExportContext context,
         ResourceLocation blockId,
         String variantId,
-        LayerDefinition layer,
+        ChestPartsAccess chest,
         List<BlockEntityTextureResolver.TextureReference> textures
     ) throws Exception {
-        ModelPart root = layer.bakeRoot();
-        ObjVertexConsumer consumer = new ObjVertexConsumer();
-        root.render(
-            new PoseStack(),
-            consumer,
-            LightTexture.FULL_BRIGHT,
-            OverlayTexture.NO_OVERLAY
-        );
+        ObjVertexConsumer consumer = captureChest(chest, variantId);
         return writeVariant(
             context,
             blockId,
@@ -173,7 +192,7 @@ public final class BlockEntityModelStage implements ExportStage {
             "source_texture_normalized",
             textures.stream().filter(texture ->
                 texture.modelVariant().equals(variantId) || texture.modelVariant().equals("default")
-            ).toList(),
+            ).collect(Collectors.toList()),
             true
         );
     }
@@ -196,7 +215,7 @@ public final class BlockEntityModelStage implements ExportStage {
             0.0F,
             new PoseStack(),
             renderType -> consumer,
-            LightTexture.FULL_BRIGHT,
+            LightTexture.pack(15, 15),
             OverlayTexture.NO_OVERLAY
         );
         if (consumer.vertexCount() == 0) {
@@ -274,7 +293,7 @@ public final class BlockEntityModelStage implements ExportStage {
         boolean sourceTextureUvs
     ) throws Exception {
         ResourceLocation resourceId = textureFile(reference.texture());
-        var resources = context.minecraft().getResourceManager();
+        ResourceManager resources = context.minecraft().getResourceManager();
         if (!resources.hasResource(resourceId)) {
             return null;
         }
@@ -347,6 +366,13 @@ public final class BlockEntityModelStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, Block block, EntityBlock factory) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final Block block;
+
+        private Entry(ResourceLocation id, Block block) {
+            this.id = id;
+            this.block = block;
+        }
     }
 }

@@ -60,6 +60,16 @@ public final class ItemIconStage implements ExportStage {
         return index + "/" + entries.size();
     }
 
-    private record Entry(ResourceLocation id, Item item) {
+    private static final class Entry {
+        private final ResourceLocation id;
+        private final Item item;
+
+        private Entry(ResourceLocation id, Item item) {
+            this.id = id;
+            this.item = item;
+        }
+
+        public ResourceLocation id() { return id; }
+        public Item item() { return item; }
     }
 }
