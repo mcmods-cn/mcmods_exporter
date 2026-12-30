@@ -1,6 +1,6 @@
 # 世界生成结构大类导出 v2
 
-`worldgen/structures.json` 使用 `mcmods-structures/v2`，面向百科网站只导出 Minecraft `worldgen/structure` 注册表中的顶层结构。村庄房屋、道路、远古城市房间等 `data/<namespace>/structures/*.nbt` 是拼图结构的内部实现零件，不再作为结构条目，也不再复制进 ZIP。
+`worldgen/structures.json` 使用 `mcmods-structures/v2`，面向百科网站只导出 Minecraft `worldgen/structure` 注册表中的顶层结构。村庄房屋、道路、远古城市房间等 `data/<namespace>/structure/*.nbt` 是拼图结构的内部实现零件，不再作为结构条目，也不再复制进 ZIP。
 
 ## 目录规则
 

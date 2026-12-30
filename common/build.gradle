@@ -6,10 +6,32 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modApi "dev.architectury:architectury:${rootProject.architectury_version}"
     modCompileOnly "mezz.jei:jei-1.21.1-common-api:${rootProject.jei_version}"
+    // Use JEI's real Mojmap slot implementation for headless layout regressions.
+    // Only the API above is visible to production code.
+    testImplementation("mezz.jei:jei-1.21.1-neoforge:${rootProject.jei_version}") { transitive = false }
     testImplementation platform("org.junit:junit-bom:5.10.3")
     testImplementation "org.junit.jupiter:junit-jupiter"
+
+    // NativeImage uses LWJGL outside the game launcher, too.
+    def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+    def arch = System.getProperty("os.arch")
+    def platform = os.startsWith("windows") ? "windows" : os.startsWith("mac") ? "macos" : "linux"
+    def suffix = arch in ["aarch64", "arm64"] ? "-arm64" : arch == "x86" ? "-x86" : ""
+    for (library in ["lwjgl", "lwjgl-stb", "lwjgl-glfw", "lwjgl-opengl"]) {
+        testRuntimeOnly "org.lwjgl:${library}:3.3.3:natives-${platform}${suffix}"
+    }
 }
 
 test {
     useJUnitPlatform()
+    classpath += sourceSets.test.compileClasspath
+}
+
+// Opt in on a desktop with an OpenGL context. Ordinary tests also run on headless CI.
+tasks.register("verifyJeiBackground", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.mcmod.wiki.exporter.stage.JeiBackgroundPixels"
+    if (System.getProperty("os.name").startsWith("Mac")) jvmArgs "-XstartOnFirstThread"
 }

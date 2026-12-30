@@ -12,6 +12,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.GameShuttingDownEvent;
 
 import java.util.function.Consumer;
 
@@ -20,6 +21,11 @@ public final class McModsExporterNeoForge {
     public McModsExporterNeoForge() {
         NeoForge.EVENT_BUS.addListener(McModsExporterNeoForge::onClientTick);
         NeoForge.EVENT_BUS.addListener(McModsExporterNeoForge::onRegisterCommands);
+        NeoForge.EVENT_BUS.addListener(McModsExporterNeoForge::onClientStopping);
+    }
+
+    private static void onClientStopping(GameShuttingDownEvent event) {
+        ExportCoordinator.get().clientStopping();
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {

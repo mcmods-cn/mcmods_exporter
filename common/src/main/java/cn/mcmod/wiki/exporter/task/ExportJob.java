@@ -1,79 +1,101 @@
 package cn.mcmod.wiki.exporter.task;
 
-import cn.mcmod.wiki.exporter.McModsExporter;
 import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.util.ExportArchives;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.LoadingOverlay;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 final class ExportJob {
-    private static final DateTimeFormatter DIRECTORY_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
+    private static final DateTimeFormatter DIRECTORY_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT);
 
     private final ExportConfig config;
     private final Consumer<Component> notifier;
-    private final List<ExportStage> stages;
+    private final Deque<ExportStage> stages;
+    private final int stageCount;
+    private final ClientLevel sourceLevel;
+    private final ClientPacketListener sourceConnection;
+    private final ResourceManager sourceServerResources;
     private final ExportContext context;
     private final Path archive;
+    private final ExportPackage packaging;
     private Path output;
-    private int stageIndex;
     private boolean stageStarted;
     private boolean cancelled;
-    private boolean finished;
+    private Phase phase = Phase.COLLECTING;
     private long workSteps;
 
     ExportJob(Minecraft minecraft, ExportConfig config, Consumer<Component> notifier) throws IOException {
         this.config = config;
         this.notifier = notifier;
-        Files.createDirectories(config.outputRoot());
-        PackagePaths paths = uniqueResultPaths(config);
+        this.sourceLevel = minecraft.level;
+        this.sourceConnection = minecraft.getConnection();
+        var server = minecraft.getSingleplayerServer();
+        this.sourceServerResources = server == null ? null : server.getResourceManager();
+        String base = ExportArchives.modSetName(config.namespaces()) + "-" + DIRECTORY_TIME.format(LocalDateTime.now());
+        ExportArchives.Destination paths = ExportArchives.reserve(config.outputRoot(), base);
         Path root = paths.staging();
         this.archive = paths.archive();
         this.output = root;
-        Files.createDirectories(root);
-        ExportReport report = new ExportReport();
-        this.context = new ExportContext(minecraft, config, root, report);
-        ExportPipeline.Selection pipeline = ExportPipeline.create(config);
-        this.stages = pipeline.stages();
-        report.modulesSelected(pipeline.modules());
-    }
-
-    private static PackagePaths uniqueResultPaths(ExportConfig config) {
-        String base = ExportArchives.modSetName(config.namespaces()) + "-" + DIRECTORY_TIME.format(LocalDateTime.now());
-        Path candidateArchive = config.outputRoot().resolve(base + ".zip");
-        Path candidateStaging = config.outputRoot().resolve("." + base + ".staging");
-        int suffix = 2;
-        while (Files.exists(candidateArchive) || Files.exists(candidateStaging)) {
-            String suffixed = base + "-" + suffix++;
-            candidateArchive = config.outputRoot().resolve(suffixed + ".zip");
-            candidateStaging = config.outputRoot().resolve("." + suffixed + ".staging");
+        ExportReport report = new ExportReport(minecraft.gameDirectory.toPath().resolve("logs"), root, archive.getFileName().toString());
+        try {
+            this.context = new ExportContext(minecraft, config, root, report);
+            ExportPipeline.Selection pipeline = ExportPipeline.create(config);
+            this.stages = new ArrayDeque<>(pipeline.stages());
+            this.stageCount = stages.size();
+            report.modulesSelected(pipeline.modules());
+            this.packaging = new ExportPackage(paths);
+        } catch (RuntimeException failure) {
+            report.error("job", "create", failure);
+            report.closeDiagnostics();
+            throw failure;
         }
-        return new PackagePaths(candidateStaging, candidateArchive);
     }
 
     void tick() {
-        if (finished) {
+        if (isFinished()) {
             return;
         }
-        if (cancelled) {
-            finish(true);
+        if (phase == Phase.PUBLISHED || phase == Phase.RETAINING) {
+            if (packaging.finalized()) {
+                finish(false);
+            }
+            return;
+        }
+        if (cancelled || !sourceIsActive()) {
+            retainCancelledExport();
+            return;
+        }
+        if (phase == Phase.PACKAGING) {
+            if (packaging.prepared()) {
+                publishArchive();
+            }
             return;
         }
         long deadline = System.nanoTime() + config.tickBudgetNanos();
         do {
-            if (stageIndex >= stages.size()) {
-                finish(false);
+            if (stages.isEmpty()) {
+                context.report().finish(false);
+                packaging.prepare(manifest(archive.getFileName().toString()));
+                phase = Phase.PACKAGING;
+                notify(Component.literal("[mcmods_exporter] 正在打包。"));
                 return;
             }
-            ExportStage stage = stages.get(stageIndex);
+            ExportStage stage = stages.getFirst();
+            long stepStart = System.nanoTime();
             try {
                 if (!stageStarted) {
                     stageStarted = true;
@@ -86,74 +108,129 @@ final class ExportJob {
                 if (result == StageResult.DONE) {
                     context.report().stageFinished(stage.id());
                     notify(Component.literal("[mcmods_exporter] 完成: " + stage.id()));
-                    stageIndex++;
+                    stages.removeFirst();
                     stageStarted = false;
                 } else if (workSteps % 100 == 0 && !stage.progress().isBlank()) {
                     notify(Component.literal("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
                 }
             } catch (Throwable throwable) {
-                McModsExporter.LOGGER.error("Export stage {} failed", stage.id(), throwable);
+                discardStage(stage, throwable);
+                ExportReport.rethrowFatal(throwable);
                 context.report().stageFailed(stage.id(), throwable);
                 notify(Component.literal("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
-                stageIndex++;
+                stages.removeFirst();
                 stageStarted = false;
+            } finally {
+                context.report().recordStep(stage.id(), System.nanoTime() - stepStart);
             }
         } while (System.nanoTime() < deadline);
     }
 
-    private void finish(boolean wasCancelled) {
-        if (finished) {
-            return;
-        }
-        finished = true;
-        context.report().finish(wasCancelled);
-        boolean packagedSuccessfully = false;
+    private boolean sourceIsActive() {
+        var minecraft = context.minecraft();
+        var server = minecraft.getSingleplayerServer();
+        return minecraft.level == sourceLevel && minecraft.getConnection() == sourceConnection
+            && !(minecraft.getOverlay() instanceof LoadingOverlay)
+            && (server == null ? null : server.getResourceManager()) == sourceServerResources;
+    }
+
+    private void publishArchive() {
         try {
-            JsonFiles.write(
-                context.root().resolve("manifest.json"),
-                context.report().manifest(config, context.languages(), wasCancelled ? null : archive.getFileName().toString())
-            );
-            if (wasCancelled) {
-                notify(Component.literal("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
-            } else {
-                ExportArchives.createZip(context.root(), archive);
-                output = archive;
-                try {
-                    ExportArchives.deleteTree(context.root());
-                } catch (IOException cleanupFailure) {
-                    McModsExporter.LOGGER.warn("Could not remove export staging directory {}", context.root(), cleanupFailure);
-                }
-                notify(Component.literal("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
-                packagedSuccessfully = true;
-            }
-        } catch (IOException exception) {
-            McModsExporter.LOGGER.error("Could not write export package", exception);
-            context.report().error("package", "zip", exception);
-            try {
-                JsonFiles.write(context.root().resolve("manifest.json"), context.report().manifest(config, context.languages(), null));
-            } catch (IOException ignored) {
-            }
-            notify(Component.literal("[mcmods_exporter] 无法生成 ZIP: " + exception.getMessage()));
-        }
-        if (!wasCancelled && packagedSuccessfully && config.exitAfterExport()) {
-            context.minecraft().stop();
+            packaging.publish();
+            output = archive;
+            phase = Phase.PUBLISHED;
+        } catch (IOException failure) {
+            context.report().packageFailed(failure);
+            retainStaging();
         }
     }
 
-    void cancel() {
+    private void retainCancelledExport() {
         cancelled = true;
+        if (stageStarted) {
+            discardStage(stages.getFirst(), null);
+            stageStarted = false;
+        }
+        context.report().finish(true);
+        retainStaging();
+    }
+
+    private void discardStage(ExportStage stage, Throwable original) {
+        try {
+            stage.discard();
+        } catch (Throwable cleanupFailure) {
+            ExportReport.rethrowFatal(cleanupFailure);
+            if (original == null) {
+                context.report().error(stage.id(), "stage", cleanupFailure);
+            } else if (original != cleanupFailure) {
+                original.addSuppressed(cleanupFailure);
+            }
+        }
+    }
+
+    private void retainStaging() {
+        packaging.retain(manifest(null));
+        phase = Phase.RETAINING;
+    }
+
+    private String manifest(String archiveName) {
+        return JsonFiles.GSON.toJson(context.report().manifest(config, context.languages(), archiveName));
+    }
+
+    private void finish(boolean clientStopping) {
+        boolean packaged = phase == Phase.PUBLISHED;
+        try {
+            packaging.awaitFinalization();
+        } catch (IOException failure) {
+            context.report().error("package", packaged ? "staging_cleanup" : "manifest", failure);
+        } finally {
+            phase = Phase.FINISHED;
+            context.report().closeDiagnostics();
+        }
+        if (packaged) {
+            notify(Component.literal("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
+            if (!clientStopping && config.exitAfterExport() && sourceIsActive()) {
+                context.minecraft().stop();
+            }
+        } else if (cancelled) {
+            notify(Component.literal("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
+        } else {
+            notify(Component.literal("[mcmods_exporter] 无法生成 ZIP。请检查输出目录和本地游戏日志。"));
+        }
+    }
+
+    boolean cancel() {
+        if (phase != Phase.COLLECTING && phase != Phase.PACKAGING) {
+            return false;
+        }
+        cancelled = true;
+        packaging.requestCancellation();
+        return true;
+    }
+
+    void clientStopping() {
+        if (cancel()) {
+            retainCancelledExport();
+        }
+        if (!isFinished()) {
+            finish(true);
+        }
     }
 
     boolean isFinished() {
-        return finished;
+        return phase == Phase.FINISHED;
     }
 
     String status() {
-        if (finished) {
-            return "idle";
-        }
-        String stage = stageIndex < stages.size() ? stages.get(stageIndex).id() : "finalizing";
-        return "running stage=" + stage + " (" + (stageIndex + 1) + "/" + stages.size() + ")";
+        return switch (phase) {
+            case COLLECTING -> stages.isEmpty() ? "running stage=packaging"
+                : "running stage=" + stages.getFirst().id()
+                    + " (" + (stageCount - stages.size() + 1) + "/" + stageCount + ")";
+            case PACKAGING -> "running stage=packaging";
+            case PUBLISHED -> "running stage=cleanup";
+            case RETAINING -> "running stage=retaining_staging";
+            case FINISHED -> "idle";
+        };
     }
 
     Path output() {
@@ -163,10 +240,12 @@ final class ExportJob {
     private void notify(Component message) {
         try {
             notifier.accept(message);
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
         }
     }
 
-    private record PackagePaths(Path staging, Path archive) {
+    private enum Phase {
+        COLLECTING, PACKAGING, PUBLISHED, RETAINING, FINISHED
     }
 }

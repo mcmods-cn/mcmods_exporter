@@ -28,7 +28,7 @@ final class JeiIngredientJson {
         if (value.isEmpty()) value = stringField(ingredient, "resource_location");
         if (value.isEmpty()) value = stringField(ingredient, "item");
         if (value.isEmpty()) value = ingredient.toString();
-        return type + "\u0000" + value;
+        return type + "\u0000" + value + "\u0000" + stringField(ingredient, "components");
     }
 
     private static String stringField(JsonObject object, String field) {

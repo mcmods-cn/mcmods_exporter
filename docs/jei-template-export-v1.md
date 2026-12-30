@@ -1,6 +1,6 @@
 # JEI 通用模板导出格式 v2
 
-本文档描述 `mcmods_exporter 0.8.0` 的 JEI 配方 GUI 导出方式。该格式把配方类别、空白 GUI、槽位几何和具体配方材料拆开，使网站能够用同一模板渲染多条配方，并让 GUI 上的物品保持可点击。
+本文档描述当前 `mcmods_exporter` 的 JEI 配方 GUI 导出方式。该格式把配方类别、空白 GUI、槽位几何和具体配方材料拆开，使网站能够用同一模板渲染多条配方，并让 GUI 上的物品保持可点击。
 
 ## 1. 数据分层
 
@@ -22,9 +22,11 @@ recipes/jei/backgrounds/<namespace>/<recipe_type_path>/<template_id>.png
 
 对应 Schema：
 
-- `schema/jei-categories.schema.json`
-- `schema/jei-templates.schema.json`
-- `schema/jei-recipes.schema.json`
+- [类别索引 v7](../schema/jei-categories.schema.json)
+- [模板集合 v2](../schema/jei-templates.schema.json)
+- [配方绑定集合 v2](../schema/jei-recipes.schema.json)
+
+各文件的 `schema_version` 决定使用哪个 Schema。[兼容样例与验证流程](contract-validation.md)
 
 旧的 `recipes/jei/layouts/**` 和 `schema/jei-layout.schema.json` 不再导出或维护。
 
@@ -67,10 +69,16 @@ JEI 合成类别 ID，例如 `minecraft:crafting`。它表示“使用哪一种�
 
 ## 4. 类别索引
 
-`recipes/jei/categories.json` 使用 `mcmods-jei-categories/v6`。顶层包含：
+`recipes/jei/categories.json` 使用 `mcmods-jei-categories/v7`。模板与配方绑定集合仍为 v2；类别索引版本独立演进。顶层包含：
 
 - `categories[]`：每种合成方式的标题、尺寸、Catalyst、模板数和导出配方数。
-- `recipes[]`：配方快速索引，包含配方身份、规范化的有序/无序信息、模板与背景引用。
+- `recipes[]`：实际导出的配方快速索引，包含配方身份、规范化的有序/无序信息、模板与背景引用。
+- `layout_sample_count`：用于提取模板的配方展示数，包含只导出模板的样本，不能当作实际导出配方数。
+- `filter_summary.layout_sample_presentations`、`template_only_recipe_presentations`：分别记录布局样本和只导出模板的展示数；`configured_excluded_recipe_type_ids`、`configured_template_only_recipe_type_ids` 保留本次明确的类别过滤设置。
+
+v7 每个类别新增 `export_mode=full|templates_only`、`recipes_omitted` 与 `source_recipe_count`。`source_recipe_count` 是完成来源过滤后的展示数；模板模式的 `recipe_count`、`exported_recipe_count` 均为 0，`recipes_omitted=true`，但模板和背景仍可用。对应模板集合与配方集合也带相同的模式字段，配方集合为 `count=0, recipes=[]`。消费者不能把这些零值解释为源游戏确实没有配方，也不能据此删除既有配方。`full` 模式的 `recipes_omitted=false`。
+
+旧 v6 类别索引使用独立的 [`legacy/jei-categories-v6.schema.json`](../schema/legacy/jei-categories-v6.schema.json)，没有模板省略模式。消费者须按版本选择契约，v6 可按完整导出读取；不能把 v7 的版本字符串改成 v6，或为 v6 伪造 v7 的样本计数。未知主版本明确拒绝。
 
 类别中的重要字段：
 
@@ -81,6 +89,9 @@ JEI 合成类别 ID，例如 `minecraft:crafting`。它表示“使用哪一种�
   "recipe_collection": "recipes/jei/recipes/minecraft/crafting.json",
   "template_count": 1,
   "background_count": 1,
+  "export_mode": "full",
+  "recipes_omitted": false,
+  "source_recipe_count": 1200,
   "recipe_count": 1200,
   "exported_recipe_count": 1200,
   "image_scale": 4,
@@ -143,7 +154,9 @@ JEI 合成类别 ID，例如 `minecraft:crafting`。它表示“使用哪一种�
 - `catalyst`：配方内部催化剂槽位，与类别级 Recipe Catalyst 不同；
 - `render_only`：只用于展示的数据。
 
-`rect` 是交互点击区域，`visual_rect` 是图标实际绘制区域。网页定位图标优先使用 `visual_rect`，建立点击热区时使用 `rect`。`coordinates_available=false` 时不得猜测坐标。
+`rect` 定位交互区域，`visual_rect` 定位材料的绘制区域，二者都以模板逻辑画布的左上角为原点。点击还取决于该配方绑定的 `clickable`。`coordinates_available=false` 时保留缺失状态。
+
+本分支的 0.10.2 从 JEI 19.21 的槽位原点和声明尺寸取得材料绘制区域。普通槽位为 16×16，自定义渲染器可以声明其它尺寸，同一槽位的多个显式渲染器须声明相同尺寸。透明像素、容器填充高度以及渲染器自行绘制的内容取决于具体材料。底板与覆盖层由 JEI 按各自偏移绘入模板 PNG。此前 0.10.0 的 JEI 15.20.0.133 导出可能把局部底板与槽位坐标合并，产生跨越多个槽位的 `visual_rect`。按包来源识别受影响数据。其他 v2 来源仍可提供不同的交互与材料矩形。重新导出会为几何变更的模板生成新的 `template_id`，配方绑定引用同包模板。
 
 ## 6. 配方绑定集合
 
@@ -260,8 +273,15 @@ for (const binding of recipe.bindings) {
   const slot = template.slotsById.get(binding.slot_id)
   const rect = slot.visual_rect ?? slot.rect
   drawIngredient(binding.alternatives[currentFrame], rect)
-  registerClickableArea(slot.rect, binding.alternatives)
+  if (binding.clickable) registerClickableArea(slot.rect, binding.alternatives)
 }
 ```
 
 可合并模板的检查只能作为管理工具提示，不能在导入时自动合并。只有确认槽位角色、名称、坐标、尺寸、背景语义和机器交互完全等价后，网站侧才可建立人工别名；原始 `(recipe_type_id, template_id)` 必须保留，以便重现导出结果和处理后续版本差异。
+
+
+### 1.21.1 动态布局
+
+首次绘制会创建 JEI 的附加控件。导出器随后读取槽位矩形。普通槽位以配方原点为基准，控件槽位使用 JEI 命中测试的父级偏移。无法定位的滚动槽位保留绑定，`coordinates_available` 为 `false`。绘制底图时先清除类别预设的显示覆盖，再创建空覆盖。仍显示材料的槽位会触发错误，导出器不会发布该次底图。
+
+同一类别的相同槽位结构会复用模板。若类别直接调用自定义渲染代码绘制材料，或按配方改变同一几何结构下的装饰，需在目标客户端比较实际截图、模板和绑定。静态模板只记录单次布局，不含滚动或动画的全部状态。

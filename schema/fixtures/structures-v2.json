@@ -1,0 +1,27 @@
+{
+  "schema_version": "mcmods-structures/v2",
+  "export_mode": "catalog_only",
+  "count": 1,
+  "definition_count": 1,
+  "structure_set_reference_count": 0,
+  "internal_templates_exported": false,
+  "omitted_internal_template_count": 2,
+  "structures": [
+    {
+      "id": "example:ruins",
+      "namespace": "example",
+      "path": "ruins",
+      "structure_id": "example:ruins",
+      "catalog_kind": "top_level_structure",
+      "runtime_registered": true,
+      "internal_templates_exported": false,
+      "definition_source": "runtime_registry",
+      "definition": {
+        "type": "example:ruins"
+      },
+      "structure_type": "example:ruins",
+      "structure_set_ids": [],
+      "structure_set_references": []
+    }
+  ]
+}

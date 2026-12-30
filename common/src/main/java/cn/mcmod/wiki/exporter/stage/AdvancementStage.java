@@ -92,7 +92,7 @@ public final class AdvancementStage extends OnceStage {
                     roots.add(holder.id().toString());
                 }
             } catch (Throwable throwable) {
-                context.report().error(ID, holder.id().toString(), throwable);
+                context.report().error(ID, holder.id(), throwable);
             }
         }
 
@@ -177,8 +177,8 @@ public final class AdvancementStage extends OnceStage {
             JsonObject displayJson = new JsonObject();
             addComponent(context, displayJson, "title", display.getTitle());
             addComponent(context, displayJson, "description", display.getDescription());
-            displayJson.add("icon", ExportContext.stackJson(display.getIcon()));
-            displayJson.addProperty("frame", display.getType().name().toLowerCase());
+            displayJson.add("icon", context.stackJson(display.getIcon()));
+            displayJson.addProperty("frame", display.getType().name().toLowerCase(java.util.Locale.ROOT));
             display.getBackground().ifPresent(background -> displayJson.addProperty("background", background.toString()));
             displayJson.addProperty("x", display.getX());
             displayJson.addProperty("y", display.getY());

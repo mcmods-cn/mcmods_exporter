@@ -21,8 +21,12 @@ public final class ExportCoordinator {
         return INSTANCE;
     }
 
+    public boolean isBusy() {
+        return activeJob != null && !activeJob.isFinished();
+    }
+
     public boolean request(Minecraft minecraft, ExportConfig config, Consumer<Component> notifier) {
-        if (activeJob != null && !activeJob.isFinished()) {
+        if (isBusy()) {
             notifier.accept(Component.literal("[mcmods_exporter] 已有导出任务运行中: " + activeJob.status()));
             return false;
         }
@@ -32,33 +36,42 @@ public final class ExportCoordinator {
             notifier.accept(Component.literal("[mcmods_exporter] 任务已创建: " + lastOutput.toAbsolutePath()));
             return true;
         } catch (Exception exception) {
-            McModsExporter.LOGGER.error("Could not create export job", exception);
-            notifier.accept(Component.literal("[mcmods_exporter] 无法创建任务: " + exception.getMessage()));
+            McModsExporter.LOGGER.warn("Could not create export job ({})", exception.getClass().getSimpleName());
+            notifier.accept(Component.literal("[mcmods_exporter] 无法创建任务。请检查输出目录和本地游戏日志。"));
             return false;
         }
     }
 
     public void tick() {
-        if (activeJob != null && !activeJob.isFinished()) {
+        if (isBusy()) {
             activeJob.tick();
-            if (activeJob.isFinished()) {
-                lastOutput = activeJob.output();
-            }
+            releaseFinishedJob();
         }
     }
 
     public String status() {
-        if (activeJob == null || activeJob.isFinished()) {
+        if (!isBusy()) {
             return "idle" + (lastOutput == null ? "" : " last_output=" + lastOutput.toAbsolutePath());
         }
         return activeJob.status();
     }
 
-    public boolean cancel() {
-        if (activeJob == null || activeJob.isFinished()) {
-            return false;
+    /** The client may have no further ticks after the loader's stopping event. */
+    public void clientStopping() {
+        if (isBusy()) {
+            activeJob.clientStopping();
+            releaseFinishedJob();
         }
-        activeJob.cancel();
-        return true;
+    }
+
+    public boolean cancel() {
+        return isBusy() && activeJob.cancel();
+    }
+
+    private void releaseFinishedJob() {
+        if (activeJob != null && activeJob.isFinished()) {
+            lastOutput = activeJob.output();
+            activeJob = null;
+        }
     }
 }

@@ -1,8 +1,15 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import com.google.gson.JsonObject;
-import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.RangedAttribute;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -11,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class RegistryPropertyExtractorTest {
+    @BeforeAll
+    static void bootstrapAttributes() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
     @Test
     void normalizesVanillaMiningTags() {
         JsonObject mining = RegistryPropertyExtractor.normalizeBlockMining(List.of(
@@ -55,6 +68,19 @@ class RegistryPropertyExtractorTest {
             new AttributeModifier(ResourceLocation.fromNamespaceAndPath("test", "total"), 0.25D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL)
         );
 
-        assertEquals(11.875D, RegistryPropertyExtractor.applyModifiers(5.0D, modifiers));
+        Holder<Attribute> attribute = Holder.direct(new RangedAttribute("fixture.combat", 5.0D, 0.0D, 200.0D));
+        var game = new AttributeInstance(attribute, ignored -> {});
+        modifiers.forEach(game::addTransientModifier);
+
+        assertEquals(13.125D, game.getValue());
+        assertEquals(game.getValue(), RegistryPropertyExtractor.equippedValue(attribute, 5.0D, modifiers));
+    }
+
+    @Test
+    void equippedDisplayUsesTheGameAttributeRangeAndSpecifiedPlayerBase() {
+        Holder<Attribute> attribute = Holder.direct(new RangedAttribute("fixture.combat", 2.0D, 0.0D, 16.0D));
+        var addition = new AttributeModifier(ResourceLocation.parse("test:addition"), 14.0D, AttributeModifier.Operation.ADD_VALUE);
+        assertEquals(16.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of(addition)));
+        assertEquals(4.0D, RegistryPropertyExtractor.equippedValue(attribute, 4.0D, List.of()));
     }
 }

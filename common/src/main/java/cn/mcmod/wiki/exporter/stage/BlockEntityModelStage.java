@@ -4,6 +4,7 @@ import cn.mcmod.wiki.exporter.render.ObjVertexConsumer;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
+import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
 import cn.mcmod.wiki.exporter.util.JsonFiles;
 import com.google.gson.JsonArray;
@@ -13,8 +14,11 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.blockentity.BeaconRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.ChestRenderer;
+import net.minecraft.client.renderer.blockentity.SpawnerRenderer;
+import net.minecraft.client.renderer.blockentity.TheEndGatewayRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -29,7 +33,6 @@ import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -80,13 +83,33 @@ public final class BlockEntityModelStage implements ExportStage {
                 context.report().addCount(ID, "construction_unavailable", 1);
                 return finishIfNeeded(context);
             }
-            BlockEntityRenderer<?> renderer = context.minecraft()
-                .getBlockEntityRenderDispatcher()
-                .getRenderer(blockEntity);
-            List<BlockEntityTextureResolver.TextureReference> textures =
-                BlockEntityTextureResolver.resolve(blockEntity, renderer);
             JsonObject json = baseEntry(entry, blockEntity);
             JsonArray variants = new JsonArray();
+            collectVariants(context, entry, blockEntity, json, variants);
+            json.addProperty("variant_count", variants.size());
+            json.addProperty("model_available", !variants.isEmpty());
+            json.add("variants", variants);
+            exported.add(json);
+            context.report().addCount(ID, "block_entities", 1);
+            context.report().addCount(ID, "variants", variants.size());
+        } catch (Throwable throwable) {
+            context.report().error(ID, entry.id, throwable);
+        }
+        return finishIfNeeded(context);
+    }
+
+    private static void collectVariants(ExportContext context, Entry entry, BlockEntity blockEntity,
+                                        JsonObject json, JsonArray variants) {
+        json.addProperty("model_source", "renderer_unavailable");
+        try {
+            BlockEntityRenderer<?> renderer = context.minecraft().getBlockEntityRenderDispatcher().getRenderer(blockEntity);
+            List<BlockEntityTextureResolver.TextureReference> textures;
+            try {
+                textures = BlockEntityTextureResolver.resolve(blockEntity, renderer);
+            } catch (Throwable failure) {
+                context.report().error(ID, entry.id + ":textures", failure);
+                textures = List.of();
+            }
             if (blockEntity instanceof EnderChestBlockEntity && renderer instanceof ChestRenderer<?>) {
                 variants.add(captureLayerVariant(
                     context,
@@ -125,19 +148,11 @@ public final class BlockEntityModelStage implements ExportStage {
                     variants.add(variant);
                 }
                 json.addProperty("model_source", "runtime_block_entity_renderer");
-            } else {
-                json.addProperty("model_source", "renderer_unavailable");
             }
-            json.addProperty("variant_count", variants.size());
-            json.addProperty("model_available", !variants.isEmpty());
-            json.add("variants", variants);
-            exported.add(json);
-            context.report().addCount(ID, "block_entities", 1);
-            context.report().addCount(ID, "variants", variants.size());
-        } catch (Throwable throwable) {
-            context.report().error(ID, entry.id.toString(), throwable);
+        } catch (Throwable failure) {
+            // Keep the identity of detached entities whose renderer needs a placed block.
+            context.report().error(ID, entry.id, failure);
         }
-        return finishIfNeeded(context);
     }
 
     private StageResult finishIfNeeded(ExportContext context) {
@@ -184,6 +199,10 @@ public final class BlockEntityModelStage implements ExportStage {
         BlockEntityRenderer renderer,
         List<BlockEntityTextureResolver.TextureReference> textures
     ) throws Exception {
+        if (requiresPlacedState(renderer.getClass())) {
+            context.report().addCount(ID, "requires_placed_state", 1);
+            return null;
+        }
         ObjVertexConsumer consumer = new ObjVertexConsumer();
         renderer.render(
             blockEntity,
@@ -206,6 +225,14 @@ public final class BlockEntityModelStage implements ExportStage {
             textures,
             false
         );
+    }
+
+    // These vanilla effects use the placed entity's level, timer or spawn data.
+    // A replacement renderer can provide its own geometry for a detached entity.
+    static boolean requiresPlacedState(Class<?> rendererType) {
+        return rendererType == BeaconRenderer.class
+            || rendererType == TheEndGatewayRenderer.class
+            || rendererType == SpawnerRenderer.class;
     }
 
     private static JsonObject writeVariant(
@@ -265,10 +292,7 @@ public final class BlockEntityModelStage implements ExportStage {
             return null;
         }
         Path path = ExportPaths.resourceFile(context.root(), "assets", resourceId);
-        Files.createDirectories(path.getParent());
-        try (InputStream input = resource.get().open()) {
-            Files.copy(input, path, StandardCopyOption.REPLACE_EXISTING);
-        }
+        ExportFiles.copy(path, resource.get()::open);
         JsonObject json = new JsonObject();
         json.addProperty("appearance", reference.appearance());
         json.addProperty("texture_id", reference.texture().toString());
@@ -279,7 +303,7 @@ public final class BlockEntityModelStage implements ExportStage {
         if (reference.atlas() != null) {
             json.addProperty("atlas_id", reference.atlas().toString());
         }
-        try (InputStream input = resource.get().open(); NativeImage image = NativeImage.read(input)) {
+        try (InputStream input = Files.newInputStream(path); NativeImage image = NativeImage.read(input)) {
             json.addProperty("width", image.getWidth());
             json.addProperty("height", image.getHeight());
         }

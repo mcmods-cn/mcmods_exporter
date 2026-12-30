@@ -47,6 +47,7 @@
         "empty": { "type": "boolean" },
         "item": { "type": "string" },
         "count": { "type": "integer", "minimum": 0 },
+        "components": { "type": "string" },
         "nbt_snbt": { "type": "string" }
       },
       "additionalProperties": false

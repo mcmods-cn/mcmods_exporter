@@ -1,0 +1,10 @@
+{
+  "schema_version": "mcmods-entity-model/v1",
+  "id": "example:bird",
+  "texture": "example:textures/entity/bird.png",
+  "vertex_count": 24,
+  "quad_count": 6,
+  "obj": "entities/models/example/bird.obj",
+  "snapshot_pose": "idle",
+  "base_model_only": true
+}

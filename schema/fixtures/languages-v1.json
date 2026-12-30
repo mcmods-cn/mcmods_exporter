@@ -1,0 +1,10 @@
+{
+  "schema_version": "mcmods-languages/v1",
+  "count": 1,
+  "languages": [
+    {
+      "locale": "en_us",
+      "translation_count": 1
+    }
+  ]
+}

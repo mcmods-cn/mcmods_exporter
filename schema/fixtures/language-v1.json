@@ -1,0 +1,8 @@
+{
+  "schema_version": "mcmods-language/v1",
+  "locale": "en_us",
+  "translation_count": 1,
+  "translations": {
+    "block.example.plate": "Plate"
+  }
+}

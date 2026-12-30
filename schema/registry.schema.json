@@ -12,7 +12,7 @@
       "items": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$" },
+          "id": { "type": "string", "minLength": 1 },
           "translation_key": { "type": "string" },
           "names": { "type": "object", "additionalProperties": { "type": "string" } },
           "tooltips": {
@@ -69,6 +69,20 @@
           "effect_attribute_modifiers": { "type": "array" }
         },
         "additionalProperties": true
+      }
+    }
+  },
+  "if": { "properties": { "registry": { "const": "mods" } } },
+  "then": {
+    "properties": {
+      "entries": { "items": { "properties": { "id": { "pattern": "^[a-z0-9_.-]+$" } } } }
+    }
+  },
+  "else": {
+    "if": { "properties": { "registry": { "not": { "const": "key_mappings" } } } },
+    "then": {
+      "properties": {
+        "entries": { "items": { "properties": { "id": { "$ref": "#/$defs/resourceId" } } } }
       }
     }
   },
@@ -146,7 +160,7 @@
       "type": "object",
       "required": ["slot", "modifiers"],
       "properties": {
-        "slot": { "enum": ["mainhand", "offhand", "feet", "legs", "chest", "head"] },
+        "slot": { "enum": ["mainhand", "offhand", "feet", "legs", "chest", "head", "body"] },
         "modifiers": {
           "type": "array",
           "items": { "$ref": "#/$defs/attributeModifier" }
@@ -166,7 +180,7 @@
     },
     "armor": {
       "type": "object",
-      "required": ["type", "slot", "material", "defense", "toughness", "knockback_resistance", "enchantment_value", "repair_items"],
+      "required": ["type", "slot", "defense", "toughness", "knockback_resistance", "enchantment_value", "repair_items"],
       "properties": {
         "type": { "type": "string" },
         "slot": { "type": "string" },

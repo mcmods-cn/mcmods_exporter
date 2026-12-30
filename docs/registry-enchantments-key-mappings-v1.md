@@ -66,10 +66,4 @@
 
 ## 阶段容错
 
-`registry_data` 内部各注册表分节独立执行。某个分节失败时：
-
-1. 错误写入 `manifest.json.errors`；
-2. `registry_sections_failed` 计数增加；
-3. 后续分节继续导出。
-
-因此生物、流体或第三方注册对象的异常不会再导致附魔和键位文件一起缺失。
+`registry_data` 按分节、逐条采集并写入。单个对象采集失败会记录错误和该分节的 `*_entries_failed`，并继续采集下一条。无法建立分节快照时，`registry_sections_failed` 增加，后续分节继续。写入或发布失败会交给任务处理，取消时清理尚未完成的临时文件。检查 manifest 的阶段状态和错误计数，再决定是否使用导出包。

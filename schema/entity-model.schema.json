@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.mcmod.cn/schemas/mcmods-entity-model-v1.json",
+  "type": "object",
+  "required": ["schema_version", "id", "texture", "vertex_count", "quad_count", "obj", "snapshot_pose", "base_model_only"],
+  "properties": {
+    "schema_version": { "const": "mcmods-entity-model/v1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$" },
+    "texture": { "type": "string" },
+    "vertex_count": { "type": "integer", "minimum": 0 },
+    "quad_count": { "type": "integer", "minimum": 0 },
+    "obj": { "type": "string", "pattern": "[.]obj$" },
+    "snapshot_pose": { "const": "idle" },
+    "base_model_only": { "const": true }
+  }
+}

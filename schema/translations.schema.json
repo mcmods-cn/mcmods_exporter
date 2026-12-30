@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.mcmod.cn/schemas/mcmods-translations-v1.json",
+  "oneOf": [
+    { "$ref": "#/$defs/index" },
+    { "$ref": "#/$defs/language" }
+  ],
+  "$defs": {
+    "index": {
+      "type": "object",
+      "required": ["schema_version", "count", "languages"],
+      "properties": {
+        "schema_version": { "const": "mcmods-languages/v1" },
+        "count": { "type": "integer", "minimum": 0 },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["locale", "translation_count"],
+            "properties": {
+              "locale": { "type": "string", "minLength": 1 },
+              "translation_count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "language": {
+      "type": "object",
+      "required": ["schema_version", "locale", "translation_count", "translations"],
+      "properties": {
+        "schema_version": { "const": "mcmods-language/v1" },
+        "locale": { "type": "string", "minLength": 1 },
+        "translation_count": { "type": "integer", "minimum": 0 },
+        "translations": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  }
+}

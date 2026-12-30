@@ -2,7 +2,7 @@
 
 这是一个为百科网站批量建档准备数据的客户端 Mod。它在游戏内把运行时对象整理为稳定、精简的数据结构，并把当前生效资源和真实客户端渲染结果打包成 ZIP，避免上传后再反编译 Mod、猜测资源覆盖关系或重复做格式转换。
 
-当前构建目标：Minecraft 1.21.1、Java 21、Fabric 与 NeoForge。Fabric 需要 Fabric API，两端都需要 Architectury API 13.0.8+ 和 JEI 19.21+。JEI 是强制客户端依赖，用于导出真实配方类别布局、非物品 Ingredient 和类别级 Recipe Catalyst。
+当前构建支持 Minecraft 1.21.1、Java 21、Fabric 与 NeoForge。Fabric 需要 Fabric API，两端都需要 Architectury API 13.0.8+ 和 JEI 19.21+。JEI 提供真实配方类别布局、非物品 Ingredient 和类别级 Recipe Catalyst。[构建版本](gradle.properties) · [构建与验证方法](docs/contract-validation.md)
 
 ## 已实现的内容
 
@@ -14,21 +14,21 @@
 | 进度/成就网 | 从单人服务器完整列表（远程服回退客户端同步列表）导出根节点、父子关系、显示坐标、条件、要求组、奖励、图标，并按每种已发现语言输出标题和描述 |
 | 标签 | 每个运行时注册表的 tag ID 及游戏已经解析完成的最终成员列表 |
 | 状态效果 | 效果 ID、分类、颜色、即时/有益属性、多语言名称，以及效果自身的 32/128/256 透明 PNG；不导出药水瓶和药箭 |
-| 流体与化学品 | 流体本体 ID、名称和实际流体贴图；Mekanism 气体、灌注类型、颜料、浆液分别分类，输出数量、Tag、多语言名称和 32/128/256 PNG |
+| 流体与化学品 | 流体本体 ID、名称和实际流体贴图；Mekanism 10.7 统一化学品栈标记为 `chemical_family=mekanism`，保留可用的数量、Tag、多语言名称和图标，旧版四种独立栈仍分开识别 |
 | 配方 | 游戏已解析后的规范化输入候选、输出、类型和可用的序列化器 ID |
-| 配方 GUI | 每个 JEI 合成方式只导出一张无物品背景和一个布局集合；集合含可点击槽位、候选材料、Catalyst 与可公开取得的能量/时间/温度等参数 |
+| 配方 GUI | 一个 JEI 类别可有多个布局模板，每个模板对应一张无物品背景。类别记录 Catalyst，配方绑定记录槽位与候选材料，也可记录可公开取得的能量、时间和温度 |
 | 生物实体 | 注册信息、默认属性/掉落/刷怪蛋/繁殖材料、群系刷怪规则、透明斜视角 32/128/256 PNG、静态 idle OBJ、UV、法线、纹理引用 |
 | 附魔 | 类型、稀有度、等级、类别、宝藏/诅咒/交易/发现属性和多语言名称 |
 | 热键 | 只保留目标 Mod 的翻译键、类别、默认绑定、当前绑定、是否解绑和多语言名称 |
 | 标签页、机器与交易 | 创造模式标签页成员、方块—方块实体—菜单标题关系、MenuType ID、村民/流浪商人交易的明确标记运行时样本 |
-| 世界生成数据 | Mod 新增的维度、维度类型、生物群系、配置/放置地物、结构、结构集、模板池、处理器、噪声，以及 Forge/NeoForge 生物群系与结构 Modifier 等动态注册表和生效数据定义 |
-| 结构与战利品表 | 结构定义、原始 `.nbt` 模板及箱子战利品引用；按方块、宝箱、生物、钓鱼等分类的战利品表、谓词、物品修饰器、递归依赖和静态候选产物 |
+| 世界生成数据 | Mod 新增的维度、维度类型、生物群系、配置/放置地物、顶层结构、结构集的放置参数、噪声，以及 Forge/NeoForge 生物群系与结构 Modifier 等动态注册表和生效数据定义 |
+| 结构与战利品表 | 顶层结构定义、结构集引用及省略的内部模板总数；按方块、宝箱、生物、钓鱼等分类的战利品表、谓词、物品修饰器、递归依赖和静态候选产物 |
 | Mod 元数据 | Mod ID、版本、作者、许可证、主页、源码和问题链接 |
 
 ## 安装和手动导出
 
-1. 安装 Minecraft 1.21.1 对应的导出器、JEI 19.21+、Architectury API 13.0.8+；Fabric 还需 Fabric API。
-2. 把需要采集的 Mod、资源包、数据包和 i18n 自动汉化更新 Mod 正常装入客户端。
+1. 将与 Minecraft 1.21.1 及所选加载器匹配的导出器、JEI、Architectury API 放入实例的 `mods/`。Fabric 实例还需 Fabric API。
+2. 加载目标 Mod 及需要采集的资源包和数据包。如需其翻译，再启用 i18n 自动汉化更新 Mod。
 3. 进入一个单人世界或服务器，等待配方、进度与标签同步完成。
 4. 执行命令：
 
@@ -41,7 +41,7 @@
 /mcmods_export cancel
 ```
 
-默认输出到游戏目录的 `mcmods-export/`，最终文件名为 `<导出的Mod ID>-<yyyyMMdd-HHmmss-SSS>.zip`；多个 ID 使用 `+` 连接，例如 `create+mekanism-20260710-153012-123.zip`。导出过程中使用的隐藏暂存目录会在 ZIP 成功生成后删除。命名空间支持命令补全；`all` 会导出所有命名空间（导出器自身除外），文件名前缀为 `all-mods`。
+默认输出到游戏目录的 `mcmods-export/`，最终文件名为 `<导出的Mod ID>-<yyyyMMdd-HHmmss-SSS>.zip`。多个 ID 使用 `+` 连接，例如 `create+mekanism-20260710-153012-123.zip`。ZIP 校验并发布后，导出器清理隐藏暂存目录。输出目录所在文件系统须支持同目录硬链接。命名空间支持命令补全。`all` 会导出所有命名空间（导出器自身除外），文件名前缀为 `all-mods`。网站单项目资料导入请使用 `/mcmods_export <目标MODID> all`。全量包供离线采集。[网站单项目导入范围](docs/export-format-v1.md#网站单项目导入范围)
 
 ## 启动参数自动导出
 
@@ -63,19 +63,20 @@
 
 参数说明：
 
-- `auto`：进入世界且资源同步完成后自动开始。
+- `auto`：进入世界并建立连接后等待 40 个客户端 tick；选择 JEI 模块时还会等待 JEI runtime 就绪。任务创建失败会按 40 tick 起步的退避重试，最长间隔 1 分钟（按 20 TPS 计算）。任务一旦被接受，后续打包失败或取消保留暂存目录，修复后可手动重试。遇到特殊服务器同步延迟时，可在需要的配方和标签可见后手动导出。
 - `namespaces`：逗号分隔；留空或 `all` 表示全部。
 - `output`：相对路径以游戏目录为基准，也可用绝对路径。
 - `languages`：额外要求输出的语言；导出器还会自动发现目标 Mod 当前资源栈内的全部 `lang/*.json`，`en_us` 总会作为回退语言加入。
 - `recipeTypes.exclude`：完全排除指定的 `recipe_type_id`。
 - `recipeTypes.templateOnly`：保留类别、Catalyst、背景 GUI 与模板，但不导出具体配方；适合铁砧等动态条目很多的类别。
 
-首次运行还会生成 `config/mcmods_exporter.properties`，其中可以填写同名配置键；JVM `-D` 参数优先于配置文件。完整规则见 [`docs/recipe-type-export-policy.md`](docs/recipe-type-export-policy.md)。
 - `profile`：`data`、`images` 或 `all`。
 - `modules`：逗号分隔的模块 ID；留空或 `all` 表示启用当前 profile 允许的全部模块。可选值为 `compatibility`、`registries`、`associations`、`trades`、`tags`、`recipes`、`advancements`、`worldgen`、`resources`、`block_entity_models`、`entity_models`、`item_icons`、`block_icons`、`effect_icons`、`jei`、`entity_renders`。语言模块始终启用，保证名称引用可解析。
 - `sizes`：会保留用户增加的尺寸，同时始终包含需求规定的 32、128、256。
-- `tickBudgetMs`：每个客户端 tick 的软时间预算，范围 1–100 ms。
+- `tickBudgetMs`：每个客户端 tick 的软时间预算，范围 1–100 ms。调度器在两步之间检查时间。注册表逐对象采集并分步写入各行，世界生成注册表逐条编码，语言阶段逐语言处理。资源逐文件查找、复制和追踪依赖，索引逐条组装。单次资源调用、其它阶段整份 JSON 写入及渲染仍可能超过预算。最终压缩、CRC 校验与暂存清理在后台执行。[1.20.1 历史对照与测量口径](docs/contract-validation.md#resource-scheduling-comparison)
 - `exit`：仅自动模式生效，ZIP 成功生成后关闭客户端；打包失败时保留客户端与暂存目录，便于排查。
+
+首次运行会生成 `config/mcmods_exporter.properties`，可填写同名配置键。JVM `-D` 参数优先于配置文件。[配置文件与配方过滤规则](docs/recipe-type-export-policy.md)
 
 若要做到完全无人值守，可再使用 Minecraft 1.21.1 的游戏参数：
 
@@ -129,12 +130,11 @@ worldgen/data_files.json
 data/<namespace>/dimension/...
 data/<namespace>/dimension_type/...
 data/<namespace>/worldgen/...
-data/<namespace>/loot_tables/...
-data/<namespace>/predicates/...
-data/<namespace>/item_modifiers/...
+data/<namespace>/loot_table/...
+data/<namespace>/predicate/...
+data/<namespace>/item_modifier/...
 data/<namespace>/forge|neoforge/biome_modifier/...
 data/<namespace>/forge|neoforge/structure_modifier/...
-data/<namespace>/structures/<id>.nbt
 icons/items/<size>/<namespace>/<id>.png
 icons/blocks/<size>/<namespace>/<id>.png
 icons/mob_effects/<size>/<namespace>/<id>.png
@@ -151,7 +151,9 @@ resources/index.json
 compatibility/capabilities.json
 ```
 
-所有 JSON 使用 UTF-8、稳定字段名和显式 `schema_version`。核心 Schema 位于 `schema/`，完整语义见 [docs/export-format-v1.md](docs/export-format-v1.md)。`manifest.json` 记录各阶段计数和逐对象错误；某个第三方对象渲染失败不会中止整个导出。
+索引 JSON 使用 UTF-8，依各自的 `schema_version` 解析。翻译映射与复制的游戏资源保持其原始文档约定。`manifest.json` 记录各阶段计数和错误样本。每个已执行阶段记录 `work_steps` 和 `max_step_us`（最长一次调度的微秒数，含本阶段初始化）。在 ZIP 发布前，切换世界或连接、可见的资源重载、服务端数据栈更换和客户端正常关闭均会取消任务。打包失败时，暂存目录在可写的情况下记录 `status=failed`。进程被强制终止后，待确认的隐藏文件与暂存目录可能需要人工清理。[包格式](docs/export-format-v1.md)
+
+清单的错误样本只包含阶段、逻辑对象和异常类型。详细异常样本保存在游戏目录的私有 `logs/mcmods-export-*.log`，游戏日志会提示文件名。单个对象失败可形成包含错误的已结束包。验收需同时检查 `status`、每个阶段、`error_count` 与 `compatibility/capabilities.json`。模板省略、能力降级和执行失败各有独立标记。[诊断与复跑](docs/contract-validation.md#producing-a-package-from-a-checkout)
 
 ## 实体模型边界
 
@@ -174,26 +176,32 @@ OBJ 是实体在 idle 姿态下的基础 `EntityModel` 静态快照，含顶点�
 
 每个模板背景取第一次产生该 `template_id` 的配方创建 JEI layout，再给全部槽位设置空显示覆盖后单独渲染，因此不包含输入或输出物品。不同模板即使图片相同也使用不同 PNG。模板只保存完整可容纳槽位的稳定 `slot_id`、角色、`rect` 与 `visual_rect`，具体配方只保存 `template_id` 及 `slot_id → alternatives`；未使用槽位以 `minecraft:air` 明确占位但不计入输入。工作台木棍、木门等配方共享完整 3×3 模板，机械动力合成器等动态容量类别则生成多个模板和对应背景。完整格式见 [`docs/jei-template-export-v1.md`](docs/jei-template-export-v1.md)。
 
-## 构建
+历史包缺少 `ordered` 字段时，可先按[存量排序字段诊断与处置说明](docs/legacy-jei-ordering.md)只读统计。缺失不能推断为 `false`；保留原包，具备原始环境时使用修正版重新导出并通过正常审核形成新修订。
+
+## 构建与验证
 
 ```powershell
 $env:JAVA_HOME='C:\path\to\jdk-21'
-./gradlew.bat clean build
+.\gradlew.bat --no-daemon clean :common:test :fabric:build :neoforge:build
 ```
 
 产物：
 
-- `fabric/build/libs/mcmods_exporter-0.8.0.jar`
-- `neoforge/build/libs/mcmods_exporter-0.8.0.jar`
+- `fabric/build/libs/mcmods_exporter-0.10.2.jar`
+- `neoforge/build/libs/mcmods_exporter-0.10.2.jar`
+
+实际版本号取自根目录 `gradle.properties` 的 `mod_version`。安装对应加载器的 remapped JAR。Linux 和 macOS 使用 `./gradlew` 传入相同参数。[协议校验、产物哈希与真实原包验证](docs/contract-validation.md)
 
 ## 后续版本适配
 
-公共的配置、任务调度、Schema、错误隔离、OBJ 写入和大部分导出规则位于 `common`。加载器入口只负责命令与 tick。升级 Minecraft 时，优先只调整以下 API 边界：
+导出包供网站前端预检、上传，再由后端导入和审核；客户端仅将文件写入游戏机本地。
+
+`common` 实现配置、任务调度、错误隔离、OBJ 写入和各导出阶段，包格式定义在 `schema/`。Fabric 与 NeoForge 的客户端入口注册导出命令，在每个客户端 tick 结束时调用 `ExportBootstrap.tick`，关闭时调用 `ExportCoordinator.clientStopping` 等待本次文件收尾。升级 Minecraft 时优先核对下列 API 边界。
 
 - `render/OffscreenRenderer.java`：RenderTarget、GuiGraphics、投影矩阵；
 - `stage/JeiRecipeGuiStage.java`：JEI 类别空白背景与配方槽位 API；
 - `stage/RecipeDataStage.java`、`AdvancementStage.java`：新版 RecipeHolder/AdvancementHolder；
-- `stage/WorldgenDataStage.java`：动态注册表、服务端数据资源栈和结构 NBT API；
+- `stage/WorldgenDataStage.java`：动态注册表、服务端数据资源栈和顶层结构定义与内部模板跳过规则；
 - `stage/RegistryDataStage.java`：数据驱动附魔和新版组件系统；
 - Fabric/NeoForge 子模块的事件和元数据。
 

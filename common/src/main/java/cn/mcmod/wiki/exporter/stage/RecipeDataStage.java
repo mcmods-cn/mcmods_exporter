@@ -37,21 +37,18 @@ public final class RecipeDataStage extends OnceStage {
             if (!context.matches(holder.id())) {
                 continue;
             }
-            Recipe<?> recipe = holder.value();
             selectedRecipeCount++;
-            String recipeTypeId = recipeTypeId(recipe);
-            if (context.config().excludesRecipeType(recipeTypeId)) {
-                excludedRecipeTypeCount++;
-                continue;
-            }
-            if (context.config().exportsRecipeTypeTemplatesOnly(recipeTypeId)) {
-                templateOnlyRecipeTypeCount++;
-                continue;
-            }
             try {
-                data.add(recipeJson(context, holder));
+                String type = recipeTypeId(holder.value());
+                if (context.config().excludesRecipeType(type)) {
+                    excludedRecipeTypeCount++;
+                } else if (context.config().exportsRecipeTypeTemplatesOnly(type)) {
+                    templateOnlyRecipeTypeCount++;
+                } else {
+                    data.add(recipeJson(context, holder, type));
+                }
             } catch (Throwable throwable) {
-                context.report().error(ID, holder.id().toString(), throwable);
+                context.report().error(ID, holder.id(), throwable);
             }
         }
         JsonObject root = new JsonObject();
@@ -67,14 +64,13 @@ public final class RecipeDataStage extends OnceStage {
         context.report().addCount(ID, "template_only_recipes_omitted", templateOnlyRecipeTypeCount);
     }
 
-    private static JsonObject recipeJson(ExportContext context, RecipeHolder<?> holder) {
+    private static JsonObject recipeJson(ExportContext context, RecipeHolder<?> holder, String type) {
         Recipe<?> recipe = holder.value();
         JsonObject json = new JsonObject();
         json.addProperty("id", holder.id().toString());
         RecipeSourceMetadata.add(json, holder.id(), "recipe_id_namespace");
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
         ResourceLocation serializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
-        json.addProperty("type", type == null ? recipe.getType().toString() : type.toString());
+        json.addProperty("type", type);
         if (serializer != null) {
             json.addProperty("serializer", serializer.toString());
         }
@@ -87,15 +83,21 @@ public final class RecipeDataStage extends OnceStage {
         for (Ingredient ingredient : recipe.getIngredients()) {
             JsonObject ingredientJson = new JsonObject();
             JsonArray alternatives = new JsonArray();
-            for (ItemStack stack : ingredient.getItems()) {
-                alternatives.add(ExportContext.stackJson(stack));
+            try {
+                for (ItemStack stack : ingredient.getItems()) {
+                    alternatives.add(context.stackJson(stack));
+                }
+            } catch (Throwable failure) {
+                // Preserve the position and remaining slots of custom ingredients.
+                context.report().error(ID, holder.id() + ":ingredient_" + ingredients.size(), failure);
+                ingredientJson.addProperty("alternatives_unavailable", true);
             }
             ingredientJson.add("alternatives", alternatives);
             ingredientJson.addProperty("alternative_count", alternatives.size());
             ingredients.add(ingredientJson);
         }
         json.add("ingredients", ingredients);
-        json.add("result", ExportContext.stackJson(recipe.getResultItem(context.minecraft().level.registryAccess())));
+        json.add("result", context.stackJson(recipe.getResultItem(context.minecraft().level.registryAccess())));
 
         if (recipe instanceof ShapedRecipe shaped) {
             json.addProperty("width", shaped.getWidth());

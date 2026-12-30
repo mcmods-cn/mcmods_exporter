@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.render;
 
+import cn.mcmod.wiki.exporter.util.ExportFiles;
 import cn.mcmod.wiki.exporter.util.ProbabilityText;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -16,6 +17,9 @@ import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -23,6 +27,14 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class OffscreenRenderer {
+    private static final long PNG_SIGNATURE = 0x89504e470d0a1a0aL;
+    private static final int PNG_HEADER = 0x49484452; // IHDR
+    private static final int PNG_HEADER_BYTES = 13;
+    private static final int PNG_DATA = 0x49444154; // IDAT
+    private static final int PNG_END = 0x49454e44; // IEND
+    private static final int PNG_END_CRC = 0xae426082;
+    private static final int MAX_PNG_CHUNKS = 64;
+
     private OffscreenRenderer() {
     }
 
@@ -152,12 +164,12 @@ public final class OffscreenRenderer {
             graphics.flush();
 
             if (output != null) {
-                Files.createDirectories(output.getParent());
-                try (NativeImage image = captureWithAlpha(target)) {
+                try (NativeImage image = new NativeImage(target.width, target.height, false)) {
+                    captureWithAlpha(target, image);
                     if (requireVisiblePixels && !hasVisiblePixels(image)) {
                         throw new IllegalStateException("Offscreen entity render produced a fully transparent image");
                     }
-                    image.writeToFile(output);
+                    writePng(image, output);
                 }
             }
             if (graphics instanceof ProbabilityCapturingGuiGraphics capturing) {
@@ -174,14 +186,68 @@ public final class OffscreenRenderer {
         }
     }
 
-    private static NativeImage captureWithAlpha(RenderTarget target) {
-        NativeImage image = new NativeImage(target.width, target.height, false);
+    static void writePng(NativeImage image, Path output) throws IOException {
+        ExportFiles.replace(output, temporary -> {
+            image.writeToFile(temporary);
+            requireCompletePng(temporary);
+        });
+    }
+
+    static void requireCompletePng(Path file) throws IOException {
+        // Minecraft's PNG callback ignores a successful short write.
+        // Check the framing from the signature without reading image data.
+        ByteBuffer header = ByteBuffer.allocate(Long.BYTES + 2 * Integer.BYTES);
+        try (var channel = Files.newByteChannel(file)) {
+            readPngHeader(channel, header, header.capacity());
+            if (header.getLong() != PNG_SIGNATURE
+                || header.getInt() != PNG_HEADER_BYTES
+                || header.getInt() != PNG_HEADER) {
+                throw new IOException("Invalid encoded PNG header");
+            }
+            channel.position(channel.position() + PNG_HEADER_BYTES + Integer.BYTES);
+            long size = channel.size();
+            boolean hasData = false;
+            for (int chunk = 1; chunk < MAX_PNG_CHUNKS; chunk++) {
+                readPngHeader(channel, header, 2 * Integer.BYTES);
+                int bytes = header.getInt();
+                int type = header.getInt();
+                long offset = channel.position();
+                long next = offset + (long) bytes + Integer.BYTES;
+                if (bytes < 0 || next < offset || next > size) {
+                    break;
+                }
+                if (type == PNG_END) {
+                    if (hasData && bytes == 0 && next == size) {
+                        readPngHeader(channel, header, Integer.BYTES);
+                        if (header.getInt() == PNG_END_CRC) {
+                            return;
+                        }
+                    }
+                    break;
+                }
+                hasData |= type == PNG_DATA && bytes > 0;
+                channel.position(next);
+            }
+        }
+        throw new IOException("Incomplete encoded PNG");
+    }
+
+    private static void readPngHeader(SeekableByteChannel channel, ByteBuffer buffer, int bytes) throws IOException {
+        buffer.clear().limit(bytes);
+        while (buffer.hasRemaining()) {
+            if (channel.read(buffer) <= 0) {
+                throw new IOException("Incomplete encoded PNG");
+            }
+        }
+        buffer.flip();
+    }
+
+    private static void captureWithAlpha(RenderTarget target, NativeImage image) {
         RenderSystem.bindTexture(target.getColorTextureId());
         // Screenshot.takeScreenshot(..., true) forces every alpha byte to 255.
         // Download directly so the transparent framebuffer clear remains transparent in the PNG.
         image.downloadTexture(0, false);
         image.flipY();
-        return image;
     }
 
     /**

@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.food.FoodProperties;
@@ -40,7 +41,6 @@ import net.minecraft.world.item.Tiers;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -106,7 +106,7 @@ final class RegistryPropertyExtractor {
         addEnchanting(context, json, item, stack);
         addAttributes(json, stack);
         addEquipment(json, item);
-        addFood(json, stack);
+        addFood(context, json, stack);
     }
 
     static void addBlockProperties(JsonObject json, Block block, BlockState state) {
@@ -231,8 +231,8 @@ final class RegistryPropertyExtractor {
                     if (enchantment.canEnchant(stack)) {
                         compatible.add(entry.getKey().location().toString());
                     }
-                } catch (RuntimeException ignored) {
-                    // A third-party enchantment must not abort the entire registry export.
+                } catch (Throwable failure) {
+                    context.report().error(RegistryDataStage.ID, entry.getKey().location(), failure);
                 }
             });
         enchanting.add("compatible_enchantments", compatible);
@@ -240,11 +240,19 @@ final class RegistryPropertyExtractor {
     }
 
     private static void addAttributes(JsonObject json, ItemStack stack) {
-        ItemAttributeModifiers component = stack.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+        List<AttributeModifier> attackDamage = new ArrayList<>();
+        List<AttributeModifier> attackSpeed = new ArrayList<>();
         JsonArray slots = new JsonArray();
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             List<AttributeEntry> modifiers = new ArrayList<>();
-            component.forEach(slot, (attribute, modifier) -> modifiers.add(new AttributeEntry(attribute, modifier)));
+            // Use the live stack API so enchantments and loader hooks contribute too.
+            stack.forEachModifier(slot, (attribute, modifier) -> {
+                modifiers.add(new AttributeEntry(attribute, modifier));
+                if (slot == EquipmentSlot.MAINHAND) {
+                    if (attribute.equals(Attributes.ATTACK_DAMAGE)) attackDamage.add(modifier);
+                    if (attribute.equals(Attributes.ATTACK_SPEED)) attackSpeed.add(modifier);
+                }
+            });
             if (modifiers.isEmpty()) {
                 continue;
             }
@@ -261,18 +269,12 @@ final class RegistryPropertyExtractor {
         }
         json.add("attribute_modifiers", slots);
 
-        List<AttributeModifier> attackDamage = new ArrayList<>();
-        List<AttributeModifier> attackSpeed = new ArrayList<>();
-        component.forEach(EquipmentSlot.MAINHAND, (attribute, modifier) -> {
-            if (attribute.equals(Attributes.ATTACK_DAMAGE)) attackDamage.add(modifier);
-            if (attribute.equals(Attributes.ATTACK_SPEED)) attackSpeed.add(modifier);
-        });
         if (!attackDamage.isEmpty() || !attackSpeed.isEmpty()) {
             JsonObject combat = new JsonObject();
             addModifierSummary(combat, "attack_damage_modifier", attackDamage);
             addModifierSummary(combat, "attack_speed_modifier", attackSpeed);
-            combat.addProperty("attack_damage", applyModifiers(1.0D, attackDamage));
-            combat.addProperty("attack_speed", applyModifiers(4.0D, attackSpeed));
+            combat.addProperty("attack_damage", equippedValue(Attributes.ATTACK_DAMAGE, 1.0D, attackDamage));
+            combat.addProperty("attack_speed", equippedValue(Attributes.ATTACK_SPEED, 4.0D, attackSpeed));
             json.add("combat", combat);
         }
     }
@@ -299,7 +301,7 @@ final class RegistryPropertyExtractor {
         json.add("armor", armor);
     }
 
-    private static void addFood(JsonObject json, ItemStack stack) {
+    private static void addFood(ExportContext context, JsonObject json, ItemStack stack) {
         FoodProperties properties = stack.get(DataComponents.FOOD);
         if (properties == null) {
             return;
@@ -310,7 +312,7 @@ final class RegistryPropertyExtractor {
         food.addProperty("saturation_modifier", properties.saturation());
         food.addProperty("always_edible", properties.canAlwaysEat());
         food.addProperty("eat_duration_ticks", properties.eatDurationTicks());
-        properties.usingConvertsTo().ifPresent(converted -> food.add("using_converts_to", stackJson(converted)));
+        properties.usingConvertsTo().ifPresent(converted -> food.add("using_converts_to", context.stackJson(converted)));
         JsonArray effects = new JsonArray();
         for (FoodProperties.PossibleEffect possibleEffect : properties.effects()) {
             MobEffectInstance instance = possibleEffect.effect();
@@ -429,24 +431,17 @@ final class RegistryPropertyExtractor {
         target.addProperty(name, addition);
     }
 
-    static double applyModifiers(double baseValue, Collection<AttributeModifier> modifiers) {
-        double value = baseValue;
-        for (AttributeModifier modifier : modifiers) {
-            if (modifier.operation() == AttributeModifier.Operation.ADD_VALUE) {
-                value += modifier.amount();
-            }
+    static double equippedValue(Holder<Attribute> attribute, double playerBase, Collection<AttributeModifier> modifiers) {
+        if (modifiers.isEmpty()) {
+            return attribute.value().sanitizeValue(playerBase);
         }
+        AttributeInstance equipped = new AttributeInstance(attribute, ignored -> {});
+        equipped.setBaseValue(playerBase);
         for (AttributeModifier modifier : modifiers) {
-            if (modifier.operation() == AttributeModifier.Operation.ADD_MULTIPLIED_BASE) {
-                value += baseValue * modifier.amount();
-            }
+            equipped.removeModifier(modifier.id());
+            equipped.addTransientModifier(modifier);
         }
-        for (AttributeModifier modifier : modifiers) {
-            if (modifier.operation() == AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL) {
-                value *= 1.0D + modifier.amount();
-            }
-        }
-        return value;
+        return equipped.getValue();
     }
 
     private static String vanillaTierId(Tier tier) {
@@ -466,13 +461,6 @@ final class RegistryPropertyExtractor {
         if (tier == Tiers.DIAMOND) return 3;
         if (tier == Tiers.NETHERITE) return 4;
         return null;
-    }
-
-    private static JsonObject stackJson(ItemStack stack) {
-        JsonObject json = new JsonObject();
-        json.addProperty("item", String.valueOf(BuiltInRegistries.ITEM.getKey(stack.getItem())));
-        json.addProperty("count", stack.getCount());
-        return json;
     }
 
     private record AttributeEntry(Holder<Attribute> attribute, AttributeModifier modifier) {

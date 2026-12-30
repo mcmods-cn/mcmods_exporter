@@ -34,9 +34,13 @@ public final class TagStage extends OnceStage {
 
         JsonArray registryData = new JsonArray();
         registries.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
-            JsonObject registryJson = exportUnknownRegistry(context, entry.getKey(), entry.getValue());
-            if (registryJson.getAsJsonArray("tags").size() > 0) {
-                registryData.add(registryJson);
+            try {
+                JsonObject registryJson = exportUnknownRegistry(context, entry.getKey(), entry.getValue());
+                if (registryJson.getAsJsonArray("tags").size() > 0) {
+                    registryData.add(registryJson);
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, entry.getKey(), failure);
             }
         });
         JsonObject root = new JsonObject();

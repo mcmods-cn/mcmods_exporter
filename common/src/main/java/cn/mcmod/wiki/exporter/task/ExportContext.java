@@ -7,7 +7,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -126,7 +130,7 @@ public final class ExportContext {
         JsonFiles.write(ExportPaths.safeResolve(root, relativePath), json);
     }
 
-    public static JsonObject stackJson(ItemStack stack) {
+    public JsonObject stackJson(ItemStack stack) {
         JsonObject json = new JsonObject();
         if (stack == null || stack.isEmpty()) {
             json.addProperty("empty", true);
@@ -134,13 +138,27 @@ public final class ExportContext {
         }
         json.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
         json.addProperty("count", stack.getCount());
-        if (!stack.getComponentsPatch().isEmpty()) {
-            json.addProperty("components", stack.getComponentsPatch().toString());
-        }
+        addComponents(json, "components", stack.getComponentsPatch(), BuiltInRegistries.ITEM.getKey(stack.getItem()));
         var customData = stack.get(DataComponents.CUSTOM_DATA);
         if (customData != null && !customData.isEmpty()) {
             json.addProperty("nbt_snbt", customData.copyTag().toString());
         }
         return json;
+    }
+
+    /** Use the game's persistent format, including removed defaults and registry references. */
+    public void addComponents(JsonObject json, String key, DataComponentPatch patch, ResourceLocation id) {
+        if (patch.isEmpty()) {
+            return;
+        }
+        try {
+            var access = minecraft != null && minecraft.level != null
+                ? minecraft.level.registryAccess() : RegistryAccess.EMPTY;
+            var ops = RegistryOps.create(NbtOps.INSTANCE, access);
+            json.addProperty(key, DataComponentPatch.CODEC.encodeStart(ops, patch).getOrThrow().toString());
+        } catch (Throwable failure) {
+            // A mod codec may require server-only state. Keep the stack identity.
+            report.error("components", id, failure);
+        }
     }
 }

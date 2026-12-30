@@ -3,6 +3,7 @@ package cn.mcmod.wiki.exporter.stage;
 import cn.mcmod.wiki.exporter.compat.jei.McModsJeiPlugin;
 import cn.mcmod.wiki.exporter.render.OffscreenRenderer;
 import cn.mcmod.wiki.exporter.task.ExportContext;
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
@@ -12,7 +13,6 @@ import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.ingredients.IIngredientHelper;
 import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.ingredients.IIngredientType;
-import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.network.chat.Component;
@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -59,32 +60,40 @@ public final class JeiIngredientStage implements ExportStage {
             return;
         }
         IIngredientManager manager = runtime.getIngredientManager();
-        List<IIngredientType<?>> types = manager.getRegisteredIngredientTypes().stream()
-            .filter(type -> type != VanillaTypes.ITEM_STACK)
-            .filter(type -> JeiIngredientPolicy.includeInCatalog(type.getUid(), type.getIngredientClass().getName()))
-            .sorted(Comparator.comparing(IIngredientType::getUid))
-            .toList();
-        for (IIngredientType type : types) {
-            String typeUid = type.getUid();
-            String typeSlug = safeSlug(typeUid);
-            String ingredientClassName = type.getIngredientClass().getName();
-            String ingredientKind = JeiIngredientPolicy.kind(typeUid, ingredientClassName);
-            String chemicalType = JeiIngredientPolicy.mekanismChemicalType(ingredientClassName);
+        for (IIngredientType type : manager.getRegisteredIngredientTypes()) {
+            if (type == VanillaTypes.ITEM_STACK) {
+                continue;
+            }
+            String typeUid = "unknown";
             try {
+                typeUid = type.getUid();
+                String typeSlug = safeSlug(typeUid);
+                String ingredientClassName = type.getIngredientClass().getName();
+                if (!JeiIngredientPolicy.includeInCatalog(typeUid, ingredientClassName)) {
+                    continue;
+                }
+                String ingredientKind = JeiIngredientPolicy.kind(typeUid, ingredientClassName);
+                String chemicalType = JeiIngredientPolicy.mekanismChemicalType(ingredientClassName);
                 IIngredientHelper helper = manager.getIngredientHelper(type);
-                IIngredientRenderer renderer = manager.getIngredientRenderer(type);
+                IIngredientRenderer renderer = null;
+                try {
+                    renderer = manager.getIngredientRenderer(type);
+                } catch (Throwable failure) {
+                    context.report().error(ID, typeUid + ":renderer_lookup", failure);
+                }
                 List<?> ingredients = new ArrayList<>(manager.getAllIngredients(type));
-                ingredients.sort(Comparator.comparing(ingredient -> safeUniqueId(helper, ingredient)));
                 for (Object ingredient : ingredients) {
                     try {
-                        ResourceLocation resourceId = helper.getResourceLocation(ingredient);
-                        if (resourceId != null && context.matches(resourceId)) {
+                        ResourceLocation resourceId = JeiIngredientBridge.resource(helper, ingredient);
+                        if (resourceId == null) {
+                            context.report().addCount(ID, "missing_resource_id", 1);
+                        } else if (context.matches(resourceId)) {
                             entries.add(new Entry(
                                 typeUid,
                                 typeSlug,
                                 ingredientKind,
                                 chemicalType,
-                                type,
+                                JeiIngredientBridge.uniqueId(helper, ingredient, resourceId),
                                 helper,
                                 renderer,
                                 ingredient,
@@ -101,7 +110,7 @@ public final class JeiIngredientStage implements ExportStage {
         }
         entries.sort(Comparator.comparing(Entry::typeUid)
             .thenComparing(entry -> entry.resourceId().toString())
-            .thenComparing(entry -> safeUniqueId(entry.helper(), entry.ingredient())));
+            .thenComparing(Entry::uniqueId));
     }
 
     @Override
@@ -129,7 +138,7 @@ public final class JeiIngredientStage implements ExportStage {
         IIngredientHelper helper = entry.helper();
         IIngredientRenderer renderer = entry.renderer();
         Object ingredient = entry.ingredient();
-        String uniqueId = safeUniqueId(helper, ingredient);
+        String uniqueId = entry.uniqueId();
         String hash = shortHash(uniqueId);
 
         JsonObject json = new JsonObject();
@@ -140,12 +149,13 @@ public final class JeiIngredientStage implements ExportStage {
         }
         json.addProperty("resource_location", entry.resourceId().toString());
         json.addProperty("unique_id", uniqueId);
-        long amount = helper.getAmount(ingredient);
+        long amount = JeiIngredientBridge.amount(ingredient, () -> helper.getAmount(ingredient));
         if (amount >= 0) {
             json.addProperty("amount", amount);
         }
         JsonObject names = new JsonObject();
         if (entry.ingredientKind().equals("fluid")) {
+            context.addComponents(json, "components", JeiIngredientBridge.fluidComponents(ingredient), entry.resourceId());
             String translationKey = firstFluidTranslationKey(context, entry.resourceId());
             JsonObject translated = context.names(translationKey);
             if (translated.size() > 0) {
@@ -154,7 +164,7 @@ public final class JeiIngredientStage implements ExportStage {
             }
         }
         try {
-            List<Component> tooltip = renderer.getTooltip(ingredient, TooltipFlag.NORMAL);
+            List<Component> tooltip = renderer == null ? List.of() : renderer.getTooltip(ingredient, TooltipFlag.NORMAL);
             if (names.size() == 0 && !tooltip.isEmpty()) {
                 names = context.componentNames(tooltip.get(0));
             }
@@ -165,28 +175,33 @@ public final class JeiIngredientStage implements ExportStage {
 
         JsonArray tags = new JsonArray();
         try {
-            helper.getTagStream(ingredient).sorted().forEach(tag -> tags.add(tag.toString()));
-        } catch (Throwable ignored) {
+            helper.getTagStream(ingredient).distinct().sorted().forEach(tag -> tags.add(tag.toString()));
+        } catch (Throwable failure) {
+            ExportReport.rethrowFatal(failure);
         }
         json.add("tags", tags);
 
         JsonObject icons = new JsonObject();
-        if (renderImages) {
-            int logicalSize = Math.max(1, Math.max(renderer.getWidth(), renderer.getHeight()));
-            int offsetX = (logicalSize - renderer.getWidth()) / 2;
-            int offsetY = (logicalSize - renderer.getHeight()) / 2;
-            for (int size : context.config().imageSizes()) {
-                Path path = ingredientIconPath(context, entry, hash, size);
-                OffscreenRenderer.renderGui(
-                    size,
-                    size,
-                    logicalSize,
-                    logicalSize,
-                    path,
-                    graphics -> renderer.render(graphics, ingredient, offsetX, offsetY)
-                );
-                icons.addProperty(Integer.toString(size), relative(context, path));
-                context.report().addCount(ID, "images", 1);
+        if (renderImages && renderer != null) {
+            try {
+                int logicalSize = Math.max(1, Math.max(renderer.getWidth(), renderer.getHeight()));
+                int offsetX = (logicalSize - renderer.getWidth()) / 2;
+                int offsetY = (logicalSize - renderer.getHeight()) / 2;
+                for (int size : context.config().imageSizes()) {
+                    Path path = ingredientIconPath(context, entry, hash, size);
+                    OffscreenRenderer.renderGui(
+                        size,
+                        size,
+                        logicalSize,
+                        logicalSize,
+                        path,
+                        graphics -> renderer.render(graphics, ingredient, offsetX, offsetY)
+                    );
+                    icons.addProperty(Integer.toString(size), relative(context, path));
+                    context.report().addCount(ID, "images", 1);
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, entry.resourceId() + ":renderer", failure);
             }
         }
         json.add("icons", icons);
@@ -253,21 +268,11 @@ public final class JeiIngredientStage implements ExportStage {
         return candidates.get(0);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    private static String safeUniqueId(IIngredientHelper helper, Object ingredient) {
-        try {
-            return String.valueOf(helper.getUid(ingredient, UidContext.Recipe));
-        } catch (Throwable throwable) {
-            try {
-                return helper.getResourceLocation(ingredient).toString();
-            } catch (Throwable ignored) {
-                return String.valueOf(ingredient);
-            }
-        }
-    }
-
     private static String safeSlug(String value) {
-        String slug = value.toLowerCase().replaceAll("[^a-z0-9._-]+", "_");
+        String slug = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]+", "_");
+        if (slug.isEmpty() || slug.equals(".") || slug.equals("..")) {
+            return "ingredient_" + shortHash(value);
+        }
         if (slug.length() <= 72) {
             return slug;
         }
@@ -279,7 +284,7 @@ public final class JeiIngredientStage implements ExportStage {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             StringBuilder output = new StringBuilder(12);
             for (int index = 0; index < 6; index++) {
-                output.append(String.format("%02x", digest[index]));
+                output.append(String.format(Locale.ROOT, "%02x", digest[index]));
             }
             return output.toString();
         } catch (Exception exception) {
@@ -302,7 +307,7 @@ public final class JeiIngredientStage implements ExportStage {
         String typeSlug,
         String ingredientKind,
         String chemicalType,
-        IIngredientType type,
+        String uniqueId,
         IIngredientHelper helper,
         IIngredientRenderer renderer,
         Object ingredient,

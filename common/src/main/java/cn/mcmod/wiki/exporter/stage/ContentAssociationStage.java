@@ -63,8 +63,8 @@ public final class ContentAssociationStage extends OnceStage {
                 json.addProperty("selected_namespace", selectedTab);
                 json.addProperty("inclusion_reason", selectedTab ? "target_tab" : "contains_target_items");
                 json.add("names", context.componentNames(tab.getDisplayName()));
-                json.add("icon", ExportContext.stackJson(tab.getIconItem()));
-                JsonArray items = stableStacks(visibleItems);
+                json.add("icon", context.stackJson(tab.getIconItem()));
+                JsonArray items = stableStacks(context, visibleItems);
                 json.addProperty("item_count", items.size());
                 json.add("items", items);
                 tabs.add(json);
@@ -178,10 +178,10 @@ public final class ContentAssociationStage extends OnceStage {
         context.report().addCount(ID, "menu_types", menus.size());
     }
 
-    private static JsonArray stableStacks(List<ItemStack> stacks) {
+    private static JsonArray stableStacks(ExportContext context, List<ItemStack> stacks) {
         Map<String, JsonObject> unique = new LinkedHashMap<>();
         for (ItemStack stack : stacks) {
-            JsonObject json = ExportContext.stackJson(stack);
+            JsonObject json = context.stackJson(stack);
             String key = json.toString();
             unique.putIfAbsent(key, json);
         }

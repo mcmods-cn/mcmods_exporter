@@ -214,6 +214,14 @@ class WorldgenDataStageTest {
     }
 
     @Test
+    void distinguishesNeoForgeModifierKinds() {
+        assertEquals("worldgen_extension/neoforge/biome_modifier",
+            WorldgenDataStage.dataResourceKind("neoforge/biome_modifier/add_ores.json"));
+        assertEquals("worldgen_extension/neoforge/structure_modifier",
+            WorldgenDataStage.dataResourceKind("neoforge/structure_modifier/modify_spawn.json"));
+    }
+
+    @Test
     void classifiesMinecraft121SingularDataDirectories() {
         assertEquals("loot_table", WorldgenDataStage.dataResourceKind("loot_table/chests/test.json"));
         assertEquals("loot_predicate", WorldgenDataStage.dataResourceKind("predicate/test.json"));

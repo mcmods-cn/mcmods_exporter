@@ -1,10 +1,21 @@
 # mcmods-export/v1
 
-最终产物是 `<Mod ID>-<时间戳>.zip`，ZIP 根目录的 `manifest.json` 是导出包入口。多个显式目标 ID 用 `+` 连接；全量导出使用 `all-mods`。导入端必须先检查 `schema_version`、`status` 和 `package_format`；只有 `status=complete` 才应自动入库。阶段失败不一定代表整个包不可用，应结合 `stages[].status` 与 `errors[]` 决定是否接收部分数据。
+最终产物是 `<Mod ID>-<时间戳>.zip`，ZIP 根目录的 `manifest.json` 是导出包入口。多个显式目标 ID 用 `+` 连接；全量导出使用 `all-mods`。导入端必须先检查 `schema_version`、`status` 和 `package_format`。现有 v1 写入器将遍历结束的任务标为 `complete`，可能附有逐对象错误或失败阶段。完整导出验收还需检查 `error_count`、`errors[]`、`stages[].status` 和对应能力声明。网站导入和发布分别校验来源、授权和审核状态。打包失败且暂存目录可写时，目录版清单记录 `status=failed`、`package_format=directory` 和打包错误。该状态只用于失败暂存，不应用于上传。较早的 v1 写入器可能以 `complete` 配合目录格式和打包错误表示同一情形。
+
+`error_count` 是发生次数，`errors[]` 保留最多 128 条去重样本。重复或超限时，可选字段 `errors_omitted` 记录省略次数。错误样本含阶段、固定操作名或经过检查的资源 ID、异常类别。第三方自由文本使用 `object` 代称。需要本地排查时，根据游戏日志中的提示打开本次任务的私有诊断文件。[诊断与验证](contract-validation.md)
+
+阶段的可选字段 `work_steps` 和 `max_step_us` 记录步数和最长一次调度耗时。首步包含初始化。阶段的 `duration_ms` 是含跨 tick 等待的墙钟耗时。帧耗时需在游戏客户端单独采样。[时间字段与实测](contract-validation.md#resource-scheduling-comparison)
+
+
+## 网站单项目导入范围
+
+导出器保留 `/mcmods_export all all` 和多命名空间离线导出。其 manifest 的 `configuration.all_namespaces=true`、空 `namespaces` 是合法全量导出标记，不表示某一个站内项目拥有全部内容。当前网站的单项目资料导入要求显式选择目标命名空间；上传前检查 manifest，遇到全量模式应提示重新执行 `/mcmods_export <目标MODID> all`。自动选择第一个 Mod、猜测项目归属或跳过来源/版本检查均不属于此契约。
+
+显式目标包仍必须通过 MODID 与项目归属、Minecraft/loader、项目版本、归档哈希及内容字段检查。全量导出能力本身不受网站单项目接收范围限制。未来多项目分发需要独立定义权限、归属与原子发布策略。
 
 ## ID 与路径
 
-- 所有注册对象使用完整的 `namespace:path`。
+- 游戏注册对象使用完整的 `namespace:path`。`registries/mods.json` 的 `id` 是加载器的 Mod ID，例如 `minecraft`。`registries/key_mappings.json` 的 `id` 是按键翻译键，例如 `key.example.open_menu`。
 - JSON 内始终使用 `/`；磁盘路径保留 ID 的子目录结构。
 - PNG 路径由类别、尺寸、命名空间和 ID 路径直接组成，不需要转义冒号。
 - 客户端资源只保留网页直接使用的生效 blockstate、模型与贴图。配方、进度、Tag 和语言只保留已经解析、合并、规范化后的 JSON；世界生成与战利品表保留规范化索引和必要的生效原始 JSON，结构从 `mcmods-structures/v2` 起只保留顶层注册结构，不再复制内部 NBT 零件。
@@ -24,9 +35,9 @@
 - `item_types` 与 `primary_type`：剑、弓、弩、镐、斧、锹、锄、剪刀、三叉戟、钓鱼竿、盾牌、盔甲、鞘翅、方块物品、食物等规范类型。除原版基类外，也会从 Forge/NeoForge/Fabric 通用工具 Tag 补充模组工具类型；
 - `tool`：工具种类、等级 ID（能确定时）、数值挖掘等级、耐久、挖掘速度、攻击加成、附魔能力和已经展开的修复材料；
 - `enchanting`：默认物品能否附魔、附魔能力值，以及逐个调用生效附魔判定得到的 `compatible_enchantments`；
-- `attribute_modifiers`：按装备槽输出全部属性、UUID、数值与运算类型。`combat.attack_damage` 和 `combat.attack_speed` 是把主手修饰器应用到默认玩家基础值后得到的网页展示值，同时保留不含玩家基础值的 `*_modifier`；
+- `attribute_modifiers`：按装备槽输出全部属性、修饰器资源 ID、数值与运算类型。`combat.attack_damage` 和 `combat.attack_speed` 是把主手修饰器应用到默认玩家基础值后得到的网页展示值，同时保留不含玩家基础值的 `*_modifier`；
 - `armor`：部位、材料、防御、韧性、击退抗性、附魔能力和修复材料；
-- `food`：营养值、饱和度修饰值、肉类/始终可食用/快速食用标记，以及带概率的状态效果；
+- `food` 包含营养值、饱和度、始终可食用标记、进食时长、可选的转化物品与带概率的状态效果。
 - `item_tags`：保留运行时最终 Tag，供网站展示自定义类别和无法标准化的模组能力。
 
 `registries/blocks.json` 额外包含 `hardness`、`explosion_resistance`、摩擦/速度/跳跃系数、亮度、活塞反应、战利品表和默认状态的物理标记。挖掘要求同时输出：
@@ -42,7 +53,7 @@
 
 ## 配方
 
-`ingredients` 中每个元素是一格输入；`alternatives` 是 tag 或复合 Ingredient 展开后的可选 ItemStack。`nbt_snbt` 仅在存在 NBT 时出现。导出器在游戏中完成展开和清洗，网站不应再依赖原始配方 JSON。
+`ingredients` 中每个元素是一格输入；`alternatives` 是 tag 或复合 Ingredient 展开后的可选 ItemStack。`nbt_snbt` 对应非空的 `CUSTOM_DATA`。物品栈的 `components` 和注册表的 `default_components` 是用当前注册表及游戏 Codec 编码的 SNBT 组件变更集，含显式移除的默认组件。空变更集不写。导出器在游戏中完成展开和清洗，网站不应再依赖原始配方 JSON。
 
 基础配方与 JEI 配方索引/布局统一输出 `layout_kind`、`ordered` 和 `layout_classification_source`。`layout_kind=shaped` 表示有序工作台配方，`shapeless` 表示无序工作台配方，`not_applicable` 表示熔炉或模组机器等不适用“有序/无序”语义的配方，`unknown` 表示该对象属于工作台配方但无法可靠判断，或 JEI 没有提供 Minecraft `Recipe` 对象。只有 `shaped`/`shapeless` 的 `ordered` 分别为 `true`/`false`，其余情况显式输出 `null`；`layout_classification_source` 说明判断来自配方类、serializer、配方类型或数据不可用。有序配方继续额外输出 `width`、`height`。网站必须保存未知值，不得根据 Java 类名、JEI 槽位坐标或 serializer 名称片段猜测。
 
@@ -56,10 +67,10 @@ JEI 使用“合成方式背景、通用槽位模板、具体配方绑定”三�
 - `recipe_id_source` 说明 ID 来源：`minecraft_recipe` 是原版 `Recipe` ID，`jei_category` 是 JEI 类别通过 `getRegistryName` 提供的权威 ID，`generated_index` 表示第三方类别没有注册 ID；
 - 每个布局都保证存在 `recipe_id`。只有 `recipe_id_canonical=true` 时才能把它当作跨次导出稳定主键；`generated_index` 只用于本次导出内关联，网站应另用布局内容指纹做去重；
 - 普通配方和 JEI 绑定都输出 `source_mod_id`、`source_mod_version`、`source_mod_id_source`。权威配方以 `recipe_id` 命名空间作为来源；只有没有权威 ID 的 JEI 动态条目才回退到类别命名空间；
-- 指定 Mod 导出时只保留其权威 `recipe_id` 命名空间下的配方。随后按 `(recipe_id, underlying_recipe_type_id)` 去掉已有原生类别的跨类别兼容投影，避免兼容机器复制工作台全部配方；排除统计在 `categories.json.filter_summary`；
+- 指定 Mod 导出时，只保留其权威 `recipe_id` 命名空间下的配方。跨类别的重复展示按权威 `recipe_id` 去重，即使底层配方类型不同。排除统计在 `categories.json.filter_summary`。
 - `canvas`、`content` 和模板中的所有槽位矩形使用 `logical_pixels`；PNG 的实际像素倍率由 `image_scale` 指定；
-- `templates[].slots[].role` 是 `input`、`output`、`catalyst` 或 `render_only`；
-- `rect` 是可点击材料区域，`visual_rect` 包含槽位自定义背景；
+- `templates[].slots[].role` 是 `input`、`output`、`byproduct`、`catalyst` 或 `render_only`；
+- `rect` 定位点击区域，`visual_rect` 定位材料绘制区域。自定义底板与覆盖层由 JEI 绘入模板背景。旧包坐标的处理见[模板协议](jei-template-export-v1.md#5-模板集合)。
 - `bindings[].alternatives` 包含轮换展示的所有 JEI Ingredient，而不只是截图瞬间显示的一个物品；
 - 概率从 JEI 最终 tooltip 或类别直接绘制的百分比统一提取到绑定的 `chance*` 字段，并从共享背景中剥离；不依赖特定 Mod 的私有配方 API。非主输出只有在名称/tooltip 明示副产品或取得小于 100% 的概率时才标为 `byproduct`；
 - `background_contains_ingredients=false` 可供导入端校验背景没有烘焙物品。
@@ -73,15 +84,18 @@ JEI 使用“合成方式背景、通用槽位模板、具体配方绑定”三�
 
 类别级 `catalysts` 与布局中的 `slots[].role=catalyst` 含义不同：前者是整个 `recipe_type_id` 的工作站，后者只是某条配方画布中的催化剂材料槽。若第三方模组没有向 JEI 注册 Recipe Catalyst，则类别输出空数组，导出器不会根据类别名称或背景猜测机器。
 
-网站把模板背景的 CSS 尺寸设为 `canvas.width × canvas.height`，再用配方 `template_id` 找到对应背景和模板，通过 `bindings[].slot_id` 取得 `slots[].rect` 并叠加物品或其他 Ingredient 图标与数量文字。固定容量类别的配方共享模板；动态容量类别按模板分别使用背景。
+网站按 `canvas.width × canvas.height` 显示背景，用 `template_id` 与 `bindings[].slot_id` 找到槽位。图标和数量文字按 `visual_rect` 绘制，交互区域使用 `rect` 并遵循绑定的 `clickable`。旧包缺少 `visual_rect` 时，绘制回退到 `rect`。固定容量配方共享模板。动态容量按模板分别使用背景。
+
+当前 v7 类别下，JEI helper 提供非负数量时按原值写入 `amount`，包括 0；helper 返回负值则省略此字段。物品堆还可以提供 `count`。两者均未给出表示数量未知。这个约定适用于采集的 JEI 候选，人工编辑和原版配方各自遵循对应格式。
+
 
 ## 流体与非物品 Ingredient
 
 `registries/fluids.json` 只保存 Minecraft 流体注册表中的源流体，不再把流动变体当成独立流体类型。名称优先使用 `fluid.<namespace>.<path>`，只把桶 ID 当作可选关联字段，绝不再用“某某桶”作为流体显示名。
 
-`ingredients/ingredients.json` 使用 JEI 的流体 Ingredient renderer 输出流体本身的纹理，不渲染桶。类型和条目都带 `ingredient_kind=fluid`，网站应以 `resource_location` 和 `registries/fluids.json` 关联，并直接使用其多语言 `names` 与 32/128/256 透明 `icons`。图标文件名附带 `unique_id` 的短哈希，以免同一流体的不同组件状态互相覆盖。
+`ingredients/ingredients.json` 使用 JEI 的流体 Ingredient renderer 输出流体本身的纹理，不渲染桶。支持的流体栈有非空组件变更时会附带 `components`，以 SNBT 字符串保存。类型和条目都带 `ingredient_kind=fluid`，网站应以 `resource_location` 和 `registries/fluids.json` 关联，并直接使用其多语言 `names` 与 32/128/256 透明 `icons`。图标文件名附带 `unique_id` 的短哈希，以免同一流体的不同组件状态互相覆盖。
 
-Mekanism 对应 Minecraft 版本提供的四类化学品全部保留，但必须分开入库：`mekanism_gas`、`mekanism_infuse_type`、`mekanism_pigment`、`mekanism_slurry`。类型和条目同时输出 `chemical_family=mekanism`，以及 `chemical_type=gas/infuse_type/pigment/slurry`。网站不得把四类合并成一个无类型的“化学品”列表，也不需要根据 Java 类名猜测。
+Mekanism 10.7 使用统一的 `mekanism.api.chemical.ChemicalStack`。为兼容 ingredients/v1，类型及条目保留 `ingredient_kind=custom`、`chemical_family=mekanism`、`chemical_type=unknown`。JEI 未提供有效 ID 或数量时，导出器只对已识别的可选栈尝试公开的只读方法。明确的零值会保留，缺少数量时省略该字段。旧的独立栈仍可识别为 `mekanism_gas`、`mekanism_infuse_type`、`mekanism_pigment` 或 `mekanism_slurry`。
 
 ## 状态效果
 
@@ -98,6 +112,8 @@ Mekanism 对应 Minecraft 版本提供的四类化学品全部保留，但必须
 `registries/mob_effects.json` 的 `effect_attribute_modifiers` 已包含效果对属性的运算类型及 0/1 级数值。`registries/villager_trades.json` 是代码注册交易的确定性运行时样本：原始 `ItemListing` 不公开随机范围，因此 `complete=false`，网站可展示样本但不得把它当成全部随机结果。
 
 ## 方块实体模型与六面 UV
+
+原版信标光束、末地折跃门的放置效果和刷怪笼里的展示实体依赖世界或方块实体状态。游戏使用对应原版渲染器时，`block_entities/index.json` 保留方块与方块实体类型，记录 `model_source=runtime_block_entity_renderer`、`model_available=false`、`variant_count=0` 和空 `variants`。这些对象计入阶段的 `requires_placed_state`。资源目录独立收录常规方块模型与贴图。替换渲染器仍按自己的运行时行为采集，实际异常进入错误清单。
 
 箱子、末影箱等方块不使用普通 `blockstates → models/block → textures` 模型链，而由 `BlockEntityRenderer` 在运行时绘制。它们的模型和贴图入口位于 `block_entities/index.json`，Schema 为 `mcmods-block-entity-models/v1`：
 
@@ -119,8 +135,8 @@ Mekanism 对应 Minecraft 版本提供的四类化学品全部保留，但必须
 - `entity_spawns.json`：目标群系完整刷怪表，以及外部群系中与目标实体有关的刷怪行；
 - `natural_generation.json`：`mcmods-natural-generation/v2` 面向百科的规范化自然生成目录。以放置地物为主键，将配置地物、生成结果、替换目标、放置参数、生成阶段、运行时群系引用和 Forge/NeoForge Biome Modifier 合并成一条记录；洞穴/峡谷等配置雕刻器作为 `configured_carver` 条目。噪声、密度函数和世界预设等技术注册表不会成为公开目录条目；
 - `structures.json`：`mcmods-structures/v2` 顶层结构大类目录。每项对应一个 `worldgen/structure` 注册 ID，并包含已规范化的群系、生成阶段、地形适配、起始结构池和结构集放置参数；
-- `loot_tables.json`：`mcmods-loot-tables/v2` 完整战利品表、谓词与物品修饰器定义。每张表同时保留生效 `definition`，并输出网站可直接渲染的规范化 `pools[]`、递归 `entries[]`、rolls、条件、函数、权重和静态候选产物；根节点通过 `definition_count`、`definition_missing_count` 与 `normalized_pool_count` 明确审计完整性。每张表带 `category=block/chest/entity/fishing/...`，原版 `gameplay/fishing/**` 会规范化为 `fishing`。`possible_item_ids`/`possible_item_tags` 已递归合并嵌套表的静态候选产物，但条件、动态表与函数可能改变结果，因此固定标记 `possible_items_complete=false`。1.21+ 的 `loot_table`、`predicate`、`item_modifier` 单数数据目录由版本适配层处理；
-- `data_files.json`：全部原始服务端数据文件的逻辑 ID、ZIP 路径、类型和大小。
+- `loot_tables.json`：`mcmods-loot-tables/v2` 战利品表、谓词与物品修饰器。每张表有可用的生效 `definition`、规范化 `pools[]`、递归 `entries[]`、rolls、条件、函数、权重和静态候选产物。根节点以 `definition_count`、`definition_missing_count` 与 `normalized_pool_count` 记录完整性。原版 `gameplay/fishing/**` 的 `category` 为 `fishing`。`possible_item_ids` 与 `possible_item_tags` 包含嵌套表的静态候选。运行时条件、动态表与函数可能改变掉落，因此 `possible_items_complete=false`。当前构建读取 Minecraft 1.21.1 的 `loot_table/`、`predicate/`、`item_modifier/` 单数目录。
+- `data_files.json`：全部导出原始服务端数据文件的逻辑 ID、ZIP 路径、类型、大小和可用的 `source_mod_id`。命名空间归属与提供资源的 Mod 可以不同。早期 v1 文件项可以缺少这个来源字段。
 
 单人世界使用集成服务器的当前生效资源栈，因此数据包覆盖也会反映在导出结果中。连接远程服务器时，Minecraft 不会把完整服务端数据包下发给客户端，导出器只能回退扫描已安装 Mod 自带的 `data/`；此时 `data_files.json` 的 `resource_source=installed_mod_fallback` 且 `remote_server_data_complete=false`，网站不得把它误认为远程服务器完整数据快照。
 
@@ -128,11 +144,13 @@ Mekanism 对应 Minecraft 版本提供的四类化学品全部保留，但必须
 
 `natural_generation.json` 不再要求网站解析上述原始定义。网站应以 `generation_id` 作为唯一键，直接读取 `category`、`feature_type`、`outputs`、`targets`、`placement`、`generation_steps`、`resolved_biome_ids` 和 `dimension_ids`。无法完全解析的自定义地物保留为 `normalization_status=partial`，不会被静默丢弃。完整约定见 [`worldgen-natural-generation-v2.md`](worldgen-natural-generation-v2.md)。
 
-村庄房屋、道路、远古城市房间等 `data/<namespace>/structures/*.nbt` 属于拼图结构内部实现，不再复制进 ZIP，也不会成为百科结构条目。`structures.json` 根节点通过 `omitted_internal_template_count` 记录跳过数量；结构集被转换成各结构的 `structure_set_ids` 和 `structure_set_references`。完整约定见 [`worldgen-structure-export-v2.md`](worldgen-structure-export-v2.md)。Mod 自己打包在 `data/minecraft` 下的覆盖资源仍按来源 Mod 识别，不会因命名空间不同而漏掉顶层结构定义。
+村庄房屋、道路、远古城市房间等 `data/<namespace>/structure/*.nbt` 属于拼图结构内部实现，不再复制进 ZIP，也不会成为百科结构条目。`structures.json` 根节点通过 `omitted_internal_template_count` 记录跳过数量；结构集被转换成各结构的 `structure_set_ids` 和 `structure_set_references`。完整约定见 [`worldgen-structure-export-v2.md`](worldgen-structure-export-v2.md)。Mod 自己打包在 `data/minecraft` 下的覆盖资源仍按来源 Mod 识别，不会因命名空间不同而漏掉顶层结构定义。
 
 ## 资源整理
 
-`resources/index.json` 使用 `registered_content_dependency_closure`：从已注册方块、物品、实体默认纹理和方块实体运行时材质出发，递归追踪 blockstate、父模型、模型贴图、Forge/NeoForge/Fabric composite 子模型、OBJ、MTL 与贴图元数据。引用到原版或依赖 Mod 的必要父模型、实体贴图会以 `selected_namespace=false` 保留；目标命名空间中没有被注册内容引用的测试贴图、废弃模型不会导出。来源包、实现类、异常堆栈、重复原始语言文件等网站不需要的内容不会进入最终包。
+`resources/index.json` 使用 `mcmods-resources/v2`，其 `selection` 为 `registered_content_dependency_closure`。导出器从已注册方块、物品、实体默认纹理和方块实体运行时材质出发，递归追踪 blockstate、父模型、模型贴图、composite 子模型、OBJ、MTL 与贴图元数据。原版或依赖 Mod 提供的必要父模型和实体贴图以 `selected_namespace=false` 保留。每条资源记录含逻辑 ID、ZIP 路径、大小、类别和收录原因。客户端分步采集，完成后按资源 ID 排序并原子写入整份索引。[资源 Schema](../schema/resources.schema.json)
+
+目标命名空间中未引用的测试贴图和废弃模型留在游戏资源包内。语言文件合并为翻译快照，异常堆栈保存在本地诊断文件。[诊断与验证](contract-validation.md)
 
 `compatibility/capabilities.json` 明确记录当前包中各功能是 `available`、`degraded` 还是 `unavailable`。网站必须按能力状态导入，不能把低版本没有某 API 导致的缺失误判成“该 Mod 没有此内容”。
 

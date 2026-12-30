@@ -1,7 +1,9 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import com.google.gson.JsonObject;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.crafting.RecipeHolder;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -24,12 +26,22 @@ final class RecipeParameterExtractor {
 
     static JsonObject extract(Object recipe) {
         JsonObject result = new JsonObject();
+        if (recipe instanceof RecipeHolder<?> holder) {
+            recipe = holder.value();
+        }
         if (recipe == null) {
             return result;
         }
         TreeSet<Method> methods = new TreeSet<>(Comparator.comparing(Method::getName));
-        for (Method method : recipe.getClass().getMethods()) {
-            if (Modifier.isPublic(method.getModifiers())
+        Method[] candidates;
+        try {
+            candidates = recipe.getClass().getMethods();
+        } catch (LinkageError | SecurityException unavailable) {
+            ExportReport.rethrowFatal(unavailable);
+            return result;
+        }
+        for (Method method : candidates) {
+            if (!Modifier.isStatic(method.getModifiers()) && Modifier.isPublic(method.getModifiers())
                 && method.getParameterCount() == 0
                 && isAllowed(method.getName())) {
                 methods.add(method);
@@ -39,7 +51,8 @@ final class RecipeParameterExtractor {
             try {
                 Object value = method.invoke(recipe);
                 addScalar(result, snakeCase(method.getName().substring(3)), value);
-            } catch (Throwable ignored) {
+            } catch (Throwable failure) {
+                ExportReport.rethrowFatal(failure);
                 // Optional mod APIs are allowed to reject calls without a live machine.
             }
         }
@@ -58,8 +71,8 @@ final class RecipeParameterExtractor {
         else if (value instanceof Short number) target.addProperty(key, number);
         else if (value instanceof Integer number) target.addProperty(key, number);
         else if (value instanceof Long number) target.addProperty(key, number);
-        else if (value instanceof Float number) target.addProperty(key, number);
-        else if (value instanceof Double number) target.addProperty(key, number);
+        else if (value instanceof Float number && Float.isFinite(number)) target.addProperty(key, number);
+        else if (value instanceof Double number && Double.isFinite(number)) target.addProperty(key, number);
         else if (value instanceof Boolean bool) target.addProperty(key, bool);
         else if (value instanceof String string) target.addProperty(key, string);
         else if (value instanceof Enum<?> enumeration) target.addProperty(key, enumeration.name().toLowerCase(Locale.ROOT));

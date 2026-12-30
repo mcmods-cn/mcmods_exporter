@@ -1,5 +1,6 @@
 package cn.mcmod.wiki.exporter.stage;
 
+import cn.mcmod.wiki.exporter.task.ExportReport;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.resources.model.Material;
@@ -95,7 +96,8 @@ final class BlockEntityTextureResolver {
                             );
                         }
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable failure) {
+                    ExportReport.rethrowFatal(failure);
                     // A renderer may contain inaccessible platform fields. Other fields and runtime capture remain usable.
                 }
             }

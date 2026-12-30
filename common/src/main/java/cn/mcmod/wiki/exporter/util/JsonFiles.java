@@ -9,24 +9,31 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 public final class JsonFiles {
-    public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+    public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().setPrettyPrinting().create();
 
     private JsonFiles() {
     }
 
     public static void write(Path file, JsonElement json) throws IOException {
-        Files.createDirectories(file.getParent());
-        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
-        try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-            GSON.toJson(json, writer);
-        }
-        try {
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException atomicMoveUnsupported) {
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-        }
+        writeAtomically(file, writer -> GSON.toJson(json, writer));
+    }
+
+    public static void writeSerialized(Path file, String json) throws IOException {
+        writeAtomically(file, writer -> writer.write(json));
+    }
+
+    private static void writeAtomically(Path file, WriteContent content) throws IOException {
+        ExportFiles.replace(file, temporary -> {
+            try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+                content.write(writer);
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface WriteContent {
+        void write(BufferedWriter writer) throws IOException;
     }
 }

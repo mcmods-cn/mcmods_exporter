@@ -13,13 +13,14 @@ import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
+import mezz.jei.api.gui.widgets.IRecipeExtrasBuilder;
 import mezz.jei.api.ingredients.IIngredientHelper;
 import mezz.jei.api.ingredients.ITypedIngredient;
-import mezz.jei.api.ingredients.subtypes.UidContext;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.client.gui.navigation.ScreenPosition;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -95,8 +97,18 @@ public final class JeiRecipeGuiStage implements ExportStage {
         List<Entry> discovered = new ArrayList<>();
         int ordinal = 0;
         for (RecipeType type : types) {
-            IRecipeCategory category = runtime.getRecipeManager().getRecipeCategory(type);
-            List<?> recipes = runtime.getRecipeManager().createRecipeLookup(type).includeHidden().get().toList();
+            IRecipeCategory category;
+            List<?> recipes;
+            try {
+                category = runtime.getRecipeManager().getRecipeCategory(type);
+                if (category == null || category.getWidth() < 1 || category.getHeight() < 1) {
+                    throw new IllegalStateException("JEI category missing or invalid dimensions");
+                }
+                recipes = runtime.getRecipeManager().createRecipeLookup(type).includeHidden().get().toList();
+            } catch (Throwable failure) {
+                context.report().error(ID, type.getUid(), failure);
+                continue;
+            }
             int localIndex = 0;
             for (Object recipe : recipes) {
                 ResourceLocation registeredId = registeredRecipeId(context, type, category, recipe);
@@ -117,7 +129,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
                     recipeId,
                     recipeIdSource,
                     canonicalRecipeId,
-                    underlyingRecipeTypeId(recipe)
+                    underlyingRecipeTypeId(context, recipe, recipeId)
                 );
                 discovered.add(exportEntry);
             }
@@ -166,7 +178,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             JsonObject recipeJson = new JsonObject();
             recipeJson.addProperty("recipe_type_id", categoryId);
             addRecipeIdentity(recipeJson, exportEntry);
-            RecipeLayoutNormalizer.write(recipeJson, exportEntry.recipe);
+            writeLayout(context, recipeJson, exportEntry);
             recipeJson.addProperty("recipe_key", recipeKey(exportEntry));
             recipeJson.addProperty(
                 "template_collection",
@@ -192,7 +204,12 @@ public final class JeiRecipeGuiStage implements ExportStage {
             recipesByCategory.putIfAbsent(categoryId, new JsonArray());
             JsonObject categoryJson = new JsonObject();
             categoryJson.addProperty("recipe_type_id", categoryId);
-            addLocalizedComponent(context, categoryJson, "title", category.getTitle());
+            try {
+                addLocalizedComponent(context, categoryJson, "title", category.getTitle());
+            } catch (Throwable failure) {
+                context.report().error(ID, categoryId + ":title", failure);
+                categoryJson.add("title_names", new JsonObject());
+            }
             categoryJson.addProperty("width", category.getWidth());
             categoryJson.addProperty("height", category.getHeight());
             boolean templatesOnly = context.config().exportsRecipeTypeTemplatesOnly(categoryId);
@@ -261,14 +278,13 @@ public final class JeiRecipeGuiStage implements ExportStage {
         if (layoutOptional.isEmpty()) {
             throw new IllegalStateException("JEI refused to create a recipe layout");
         }
-        IRecipeLayoutDrawable layout = (IRecipeLayoutDrawable) layoutOptional.get();
+        IRecipeLayoutDrawable<?> layout = (IRecipeLayoutDrawable<?>) layoutOptional.get();
 
         int contentWidth = entry.category.getWidth();
         int contentHeight = entry.category.getHeight();
         int canvasWidth = contentWidth + PADDING * 2;
         int canvasHeight = contentHeight + PADDING * 2;
         layout.setPosition(PADDING, PADDING);
-        JsonArray serializedSlots = serializeSlots(context, layout);
         List<ProbabilityText.Draw> drawnProbabilities;
         try {
             drawnProbabilities = OffscreenRenderer.captureProbabilityText(
@@ -280,6 +296,8 @@ public final class JeiRecipeGuiStage implements ExportStage {
             drawnProbabilities = List.of();
             context.report().error(ID, recipeKey(entry) + ":jei_probability_capture", throwable);
         }
+        // JEI creates category extras lazily. Widget positions are final after the first draw.
+        JsonArray serializedSlots = serializeSlots(context, layout);
         JeiSlotSemantics.enrich(serializedSlots, drawnProbabilities);
         JeiLayoutTemplateJson.Split split = JeiLayoutTemplateJson.split(serializedSlots);
         renderTemplateBackground(context, entry, layout, split.templateId(), canvasWidth, canvasHeight);
@@ -318,7 +336,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
         recipeBindings.addProperty("schema_version", "mcmods-jei-recipe-bindings/v2");
         recipeBindings.addProperty("recipe_type_id", categoryId);
         addRecipeIdentity(recipeBindings, entry);
-        RecipeLayoutNormalizer.write(recipeBindings, entry.recipe);
+        writeLayout(context, recipeBindings, entry);
         recipeBindings.addProperty("recipe_key", recipeKey(entry));
         recipeBindings.addProperty("template_id", split.templateId());
         recipeBindings.addProperty("render_locale", context.minecraft().getLanguageManager().getSelected());
@@ -345,7 +363,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
     private void renderTemplateBackground(
         ExportContext context,
         Entry entry,
-        IRecipeLayoutDrawable layout,
+        IRecipeLayoutDrawable<?> layout,
         String templateId,
         int canvasWidth,
         int canvasHeight
@@ -354,12 +372,9 @@ public final class JeiRecipeGuiStage implements ExportStage {
         if (renderedTemplates.contains(templateKey)) {
             return;
         }
-        for (IRecipeSlotView slot : layout.getRecipeSlotsView().getSlotViews()) {
-            if (slot instanceof IRecipeSlotDrawable drawable) {
-                // An empty display override keeps the slot/background but makes the
-                // ingredient renderer return Optional.empty().
-                drawable.createDisplayOverrides();
-            }
+        var slots = layout.getRecipeSlotsView().getSlotViews();
+        for (IRecipeSlotView slot : slots) {
+            suppressIngredient(slot);
         }
         OffscreenRenderer.renderGuiSuppressingProbabilityText(
             canvasWidth * IMAGE_SCALE,
@@ -367,15 +382,64 @@ public final class JeiRecipeGuiStage implements ExportStage {
             canvasWidth,
             canvasHeight,
             templateBackgroundPath(context, entry.type.getUid(), templateId),
-            graphics -> layout.drawRecipe(graphics, -1000, -1000)
+            graphics -> {
+                layout.drawRecipe(graphics, -1000, -1000);
+                // Reject an override reinstalled by a category during draw, before PNG publication.
+                slots.forEach(JeiRecipeGuiStage::requireEmptyDisplay);
+            }
         );
         renderedTemplates.add(templateKey);
         context.report().addCount(ID, "template_backgrounds", 1);
     }
 
+    static void suppressIngredient(IRecipeSlotView slot) {
+        if (slot instanceof IRecipeSlotDrawable drawable) {
+            // createDisplayOverrides reuses a previous override, including its ingredients.
+            drawable.clearDisplayOverrides();
+            drawable.createDisplayOverrides();
+        }
+        requireEmptyDisplay(slot);
+    }
+
+    private static void requireEmptyDisplay(IRecipeSlotView slot) {
+        if (slot.getDisplayedIngredient().isPresent()) {
+            throw new IllegalStateException("JEI slot still displays an ingredient");
+        }
+    }
+
+    // Direct slots use layout-relative rectangles. Widget slots use parent-relative
+    // rectangles and JEI reports their screen offset through the public hit test.
+    static Map<IRecipeSlotView, ScreenPosition> slotOffsets(IRecipeLayoutDrawable<?> layout) {
+        var offsets = new IdentityHashMap<IRecipeSlotView, ScreenPosition>();
+        var slots = layout.getRecipeSlotsView().getSlotViews();
+        ScreenPosition origin = new ScreenPosition(PADDING, PADDING);
+        if (!(layout instanceof IRecipeExtrasBuilder extras)) {
+            slots.forEach(slot -> offsets.put(slot, origin));
+            return offsets;
+        }
+        extras.getRecipeSlots().getSlots().forEach(slot -> offsets.put(slot, origin));
+        if (offsets.size() < slots.size()) {
+            Rect2i area = layout.getRect();
+            // Only widget layouts need probes. Unreachable (e.g. scrolled out)
+            // slots keep their bindings without invented canvas coordinates.
+            int probes = 0;
+            for (int y = 0; y < area.getHeight() && offsets.size() < slots.size(); y += 4) {
+                for (int x = 0; x < area.getWidth() && offsets.size() < slots.size(); x += 4) {
+                    if (++probes > 8192) {
+                        return offsets;
+                    }
+                    layout.getSlotUnderMouse(area.getX() + x, area.getY() + y)
+                        .ifPresent(hit -> offsets.put(hit.slot(), hit.offset()));
+                }
+            }
+        }
+        return offsets;
+    }
+
     @SuppressWarnings("removal")
     private JsonArray serializeSlots(ExportContext context, IRecipeLayoutDrawable<?> layout) {
         JsonArray slots = new JsonArray();
+        var offsets = slotOffsets(layout);
         int slotIndex = 0;
         for (IRecipeSlotView slot : layout.getRecipeSlotsView().getSlotViews()) {
             JsonObject json = new JsonObject();
@@ -386,15 +450,25 @@ public final class JeiRecipeGuiStage implements ExportStage {
             slot.getSlotName().ifPresent(name -> json.addProperty("name", name));
 
             JsonArray alternatives = new JsonArray();
-            slot.getAllIngredients().forEach(ingredient -> alternatives.add(serializeIngredient(ingredient)));
+            slot.getAllIngredients().forEach(ingredient -> {
+                try {
+                    alternatives.add(serializeIngredient(context, ingredient));
+                } catch (Throwable failure) {
+                    context.report().error(ID, "slot_" + json.get("index") + ":ingredient", failure);
+                }
+            });
             json.addProperty("clickable", alternatives.size() > 0);
             json.add("alternatives", alternatives);
 
-            List<ItemStack> itemStacks = slot.getItemStacks().toList();
-            if (!itemStacks.isEmpty()) {
-                runtime.getIngredientManager().getIngredientHelper(VanillaTypes.ITEM_STACK)
-                    .getTagKeyEquivalent(itemStacks)
-                    .ifPresent(tag -> json.addProperty("item_tag_equivalent", tag.location().toString()));
+            try {
+                List<ItemStack> itemStacks = slot.getItemStacks().toList();
+                if (!itemStacks.isEmpty()) {
+                    runtime.getIngredientManager().getIngredientHelper(VanillaTypes.ITEM_STACK)
+                        .getTagKeyEquivalent(itemStacks)
+                        .ifPresent(tag -> json.addProperty("item_tag_equivalent", tag.location().toString()));
+                }
+            } catch (Throwable failure) {
+                context.report().error(ID, "slot_" + (slotIndex - 1) + ":tag", failure);
             }
             if (slot instanceof IRecipeSlotDrawable drawable) {
                 JsonArray tooltip = new JsonArray();
@@ -412,10 +486,10 @@ public final class JeiRecipeGuiStage implements ExportStage {
                     context.report().error(ID, "slot_" + (slotIndex - 1) + ":tooltip", throwable);
                 }
                 json.add("_jei_tooltip", tooltip);
-                Rect2i clickable = drawable.getRect();
-                Rect2i visual = drawable.getAreaIncludingBackground();
-                json.add("rect", canvasRect(clickable));
-                json.add("visual_rect", canvasRect(visual));
+                ScreenPosition offset = offsets.get(slot);
+                if (offset != null) {
+                    writeSlotGeometry(json, drawable, offset);
+                }
             } else {
                 json.addProperty("coordinates_available", false);
             }
@@ -425,8 +499,8 @@ public final class JeiRecipeGuiStage implements ExportStage {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private JsonObject serializeIngredient(ITypedIngredient<?> typedIngredient) {
-        return serializeTypedIngredient((ITypedIngredient) typedIngredient);
+    private JsonObject serializeIngredient(ExportContext context, ITypedIngredient<?> typedIngredient) {
+        return serializeTypedIngredient(context, (ITypedIngredient) typedIngredient);
     }
 
     private JsonArray serializeRecipeCatalysts(ExportContext context, RecipeType<?> type) {
@@ -438,7 +512,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
                 .get()
                 .forEach(ingredient -> {
                     try {
-                        catalysts.add(serializeIngredient(ingredient));
+                        catalysts.add(serializeIngredient(context, ingredient));
                     } catch (Throwable throwable) {
                         context.report().error(
                             ID,
@@ -453,30 +527,32 @@ public final class JeiRecipeGuiStage implements ExportStage {
         return JeiIngredientJson.stableUnique(catalysts);
     }
 
-    private <T> JsonObject serializeTypedIngredient(ITypedIngredient<T> typedIngredient) {
+    private <T> JsonObject serializeTypedIngredient(ExportContext context, ITypedIngredient<T> typedIngredient) {
         JsonObject json = new JsonObject();
         T ingredient = typedIngredient.getIngredient();
         IIngredientHelper<T> helper = runtime.getIngredientManager().getIngredientHelper(typedIngredient.getType());
         json.addProperty("type", typedIngredient.getType().getUid());
-        try {
-            json.addProperty("resource_location", helper.getResourceLocation(ingredient).toString());
-        } catch (Throwable throwable) {
+        ResourceLocation resource = JeiIngredientBridge.resource(helper, ingredient);
+        if (resource != null) {
+            json.addProperty("resource_location", resource.toString());
+        } else {
             json.addProperty("resource_location_unavailable", true);
         }
-        try {
-            json.addProperty("unique_id", String.valueOf(helper.getUid(ingredient, UidContext.Recipe)));
-        } catch (Throwable throwable) {
+        String uniqueId = JeiIngredientBridge.uniqueId(helper, ingredient, resource);
+        if (uniqueId == null) {
             json.addProperty("unique_id_unavailable", true);
+        } else {
+            json.addProperty("unique_id", uniqueId);
         }
-        long amount = helper.getAmount(ingredient);
+        long amount = JeiIngredientBridge.amount(ingredient, () -> helper.getAmount(ingredient));
         if (amount >= 0) {
             json.addProperty("amount", amount);
         }
 
-        typedIngredient.getItemStack().ifPresent(stack -> {
-            JsonObject stackJson = ExportContext.stackJson(stack);
+        typedIngredient.getItemStack().ifPresentOrElse(stack -> {
+            JsonObject stackJson = context.stackJson(stack);
             stackJson.entrySet().forEach(entry -> json.add(entry.getKey(), entry.getValue()));
-        });
+        }, () -> context.addComponents(json, "components", JeiIngredientBridge.fluidComponents(ingredient), resource));
         return json;
     }
 
@@ -488,8 +564,14 @@ public final class JeiRecipeGuiStage implements ExportStage {
         }
     }
 
-    private static JsonObject canvasRect(Rect2i source) {
-        return rect(PADDING + source.getX(), PADDING + source.getY(), source.getWidth(), source.getHeight());
+    @SuppressWarnings("removal")
+    static void writeSlotGeometry(JsonObject slot, IRecipeSlotDrawable drawable, ScreenPosition offset) {
+        // JEI draws the ingredient at the slot origin. Its declared size includes
+        // custom renderer dimensions. Offset decorations are already in the PNG.
+        Rect2i source = drawable.getRect();
+        JsonObject bounds = rect(offset.x() + source.getX(), offset.y() + source.getY(), source.getWidth(), source.getHeight());
+        slot.add("rect", bounds);
+        slot.add("visual_rect", bounds.deepCopy());
     }
 
     private static JsonObject rect(int x, int y, int width, int height) {
@@ -523,8 +605,17 @@ public final class JeiRecipeGuiStage implements ExportStage {
         return context.root().relativize(path).toString().replace('\\', '/');
     }
 
+    private static void writeLayout(ExportContext context, JsonObject json, Entry entry) {
+        try {
+            RecipeLayoutNormalizer.write(json, entry.recipe);
+        } catch (Throwable failure) {
+            context.report().error(ID, entry.recipeId + ":layout", failure);
+            RecipeLayoutNormalizer.write(json, null);
+        }
+    }
+
     private static String recipeKey(Entry entry) {
-        return entry.recipeId + "#" + String.format("%06d", entry.index);
+        return entry.recipeId + "#" + recipeOrdinal(entry.index);
     }
 
     private static String recipeIndexKey(Entry entry) {
@@ -665,21 +756,30 @@ public final class JeiRecipeGuiStage implements ExportStage {
         return "jei_category";
     }
 
-    private static String underlyingRecipeTypeId(Object recipe) {
+    private static String underlyingRecipeTypeId(ExportContext context, Object recipe, ResourceLocation recipeId) {
         Object value = recipe instanceof RecipeHolder<?> holder ? holder.value() : recipe;
         if (!(value instanceof Recipe<?> minecraftRecipe)) {
             return null;
         }
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(minecraftRecipe.getType());
-        return type == null ? null : type.toString();
+        try {
+            ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(minecraftRecipe.getType());
+            return type == null ? null : type.toString();
+        } catch (Throwable failure) {
+            context.report().error(ID, recipeId + ":type", failure);
+            return null;
+        }
     }
 
-    private static ResourceLocation generatedRecipeId(RecipeType<?> type, int index) {
+    static ResourceLocation generatedRecipeId(RecipeType<?> type, int index) {
         ResourceLocation categoryId = type.getUid();
         return ResourceLocation.fromNamespaceAndPath(
             categoryId.getNamespace(),
-            categoryId.getPath() + "/__generated/" + String.format("recipe_%06d", index)
+            categoryId.getPath() + "/__generated/recipe_" + recipeOrdinal(index)
         );
+    }
+
+    private static String recipeOrdinal(int index) {
+        return String.format(Locale.ROOT, "%06d", index);
     }
 
     private static void addRecipeIdentity(JsonObject target, Entry entry) {
