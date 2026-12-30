@@ -45,7 +45,8 @@ public final class LanguageStage implements ExportStage {
         resources.listResources("lang", id -> context.matches(id) && LANGUAGE_FILE.matcher(id.getPath()).matches())
             .keySet().forEach(id -> {
                 Matcher matcher = LANGUAGE_FILE.matcher(id.getPath());
-                if (matcher.matches()) {
+                // lang/deprecated.json contains key migrations, not a translation dictionary.
+                if (matcher.matches() && !matcher.group(1).equals("deprecated")) {
                     discovered.add(matcher.group(1));
                 }
             });

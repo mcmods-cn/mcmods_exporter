@@ -36,6 +36,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResourceStageTest {
     @Test
+    void emissiveElementIndicesSurviveModelProjection(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("cross_emissive.json");
+        Files.writeString(file, "{\"elements\":[{}, {\"light_emission\":15,\"shade\":false}]}");
+        assertEquals(15, ResourceStage.normalizeModel(file).get("1").getAsInt());
+        var element = JsonParser.parseString(Files.readString(file)).getAsJsonObject()
+            .getAsJsonArray("elements").get(1).getAsJsonObject();
+        assertFalse(element.has("light_emission"));
+        assertFalse(element.get("shade").getAsBoolean());
+    }
+
+    @Test
+    void vanillaEditorMetadataIsRemovedBeforeIndexing(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("heavy_core.json");
+        Files.writeString(file, "{\"texture_size\":[16,16],\"textures\":{\"all\":\"block/heavy_core\"}}");
+        ResourceStage.normalizeModel(file);
+        var model = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        assertFalse(model.has("texture_size"));
+        assertEquals("block/heavy_core", model.getAsJsonObject("textures").get("all").getAsString());
+    }
+
+    @Test
     void visitsOneAssetPerStepAndIndexesTheSortedDependencyClosure(@TempDir Path directory) throws IOException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -128,7 +149,10 @@ class ResourceStageTest {
             }
         }
         var index = JsonParser.parseString(Files.readString(output.resolve("resources/index.json"))).getAsJsonObject();
-        assertEquals(12, index.get("asset_count").getAsInt());
+        assertEquals(11, index.get("asset_count").getAsInt());
+        assertFalse(Files.exists(output.resolve("assets/minecraft/items/clock.json")));
+        assertEquals("minecraft:select", index.getAsJsonObject("client_definitions")
+            .getAsJsonObject("minecraft:items/clock.json").getAsJsonObject("model").get("type").getAsString());
         assertEquals(11, index.get("dependency_count").getAsInt());
         assertTrue(Files.exists(output.resolve("assets/external/textures/item/hand.png")));
         assertFalse(Files.exists(output.resolve("assets/external/textures/orphan.png")));

@@ -7,6 +7,7 @@
   "authors": ["MC百科工具链"],
   "license": "MIT",
   "environment": "client",
+  "mixins": ["mcmods_exporter.mixins.json"],
   "entrypoints": {
     "client": [
       "cn.mcmod.wiki.exporter.fabric.McModsExporterFabric"

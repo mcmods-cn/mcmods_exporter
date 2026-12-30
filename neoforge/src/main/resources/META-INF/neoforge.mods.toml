@@ -2,6 +2,9 @@ modLoader="javafml"
 loaderVersion="[4,)"
 license="MIT"
 
+[[mixins]]
+config="mcmods_exporter.mixins.json"
+
 [[mods]]
 modId="mcmods_exporter"
 version="${version}"

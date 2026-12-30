@@ -177,7 +177,14 @@ public final class AdvancementStage extends OnceStage {
             JsonObject displayJson = new JsonObject();
             addComponent(context, displayJson, "title", display.getTitle());
             addComponent(context, displayJson, "description", display.getDescription());
-            displayJson.add("icon", context.stackJson(display.getIcon()));
+            // The merged list prefers server holders. Their pattern/enchantment references
+            // cannot be encoded with the client's separate synchronized registry.
+            var server = context.minecraft().getSingleplayerServer();
+            boolean serverOwned = server != null && server.getAdvancements().get(holder.id()) == holder;
+            displayJson.add("icon", serverOwned
+                ? ExportContext.stackJson(display.getIcon(), server.registryAccess(),
+                    (id, error) -> context.report().error("components", id, error))
+                : context.stackJson(display.getIcon()));
             displayJson.addProperty("frame", display.getType().name().toLowerCase(java.util.Locale.ROOT));
             display.getBackground().ifPresent(background -> displayJson.addProperty("background", background.toString()));
             displayJson.addProperty("x", display.getX());

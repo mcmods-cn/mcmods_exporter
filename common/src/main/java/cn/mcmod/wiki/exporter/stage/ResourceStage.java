@@ -58,6 +58,8 @@ public final class ResourceStage implements ExportStage {
     private final Set<String> queued = new TreeSet<>();
     private final Map<String, ExportedResource> exported = new TreeMap<>();
     private final JsonArray files = new JsonArray();
+    private final JsonObject clientDefinitions = new JsonObject();
+    private final JsonObject modelLightEmission = new JsonObject();
     private final Map<String, Integer> counts = new TreeMap<>();
     private static final ResourceLocation BLOCK_ATLAS = ResourceLocation.withDefaultNamespace("atlases/blocks.json");
     private final Map<ResourceLocation, List<ResourceLocation>> spriteSources = new TreeMap<>();
@@ -155,8 +157,25 @@ public final class ResourceStage implements ExportStage {
                 context.report().addCount(ID, "missing_optional_dependencies", 1);
                 return;
             }
+            String path = next.id.getPath();
+            // These 1.21.4 inputs are not renderable model files in the server asset registry.
+            // Retain the parsed definitions in the extensible resource index and still walk
+            // every reference. Only actual, separately published files go in files[].
+            if (path.endsWith(".json") && (path.startsWith("items/") || path.startsWith("equipment/")
+                || path.startsWith("atlases/"))) {
+                try (Reader reader = found.get().openAsReader()) {
+                    JsonElement json = JsonParser.parseReader(reader);
+                    clientDefinitions.add(next.id.toString(), json);
+                    scanDefinition(next.id, json);
+                }
+                return;
+            }
             Path target = ExportPaths.resourceFile(context.root(), "assets", next.id);
             ExportFiles.copy(target, found.get()::open);
+            if (next.id.getPath().startsWith("models/") && next.id.getPath().endsWith(".json")) {
+                JsonObject emission = normalizeModel(target);
+                if (emission != null) modelLightEmission.add(next.id.toString(), emission);
+            }
             long size = Files.size(target);
             String kind = kind(next.id.getPath());
             exported.put(next.id.toString(), new ExportedResource(next.id, target, kind, next.reason, size));
@@ -164,6 +183,31 @@ public final class ResourceStage implements ExportStage {
         } catch (Throwable throwable) {
             context.report().error(ID, next.id, throwable);
         }
+    }
+
+    // Blockbench's root texture_size is editor metadata (including on vanilla heavy_core).
+    // The server projects only render fields. Leave ordinary model bytes untouched.
+    static JsonObject normalizeModel(Path target) throws IOException {
+        String text = Files.readString(target, StandardCharsets.UTF_8);
+        if (!text.contains("\"texture_size\"") && !text.contains("\"light_emission\"")) return null;
+        JsonObject model = JsonParser.parseString(text).getAsJsonObject();
+        // The current model projection has no light_emission field. Keep the
+        // original per-element values keyed by model ID and zero-based ordinal.
+        JsonObject emission = new JsonObject();
+        if (model.has("elements") && model.get("elements").isJsonArray()) {
+            int ordinal = 0;
+            for (JsonElement element : model.getAsJsonArray("elements")) {
+                if (element.isJsonObject()) {
+                    JsonElement value = element.getAsJsonObject().remove("light_emission");
+                    if (value != null) emission.add(Integer.toString(ordinal), value);
+                }
+                ordinal++;
+            }
+        }
+        if (model.remove("texture_size") != null || emission.size() > 0) {
+            cn.mcmod.wiki.exporter.util.JsonFiles.write(target, model);
+        }
+        return emission.size() == 0 ? null : emission;
     }
 
     private void appendIndexEntry(ExportContext context, ExportedResource resource) {
@@ -192,6 +236,11 @@ public final class ResourceStage implements ExportStage {
         counts.forEach(countsJson::addProperty);
         output.add("counts_by_kind", countsJson);
         output.add("files", files);
+        if (modelLightEmission.size() > 0) output.add("model_light_emission", modelLightEmission);
+        if (clientDefinitions.size() > 0) {
+            output.add("client_definitions", clientDefinitions);
+            context.report().addCount(ID, "client_definitions", clientDefinitions.size());
+        }
         context.writeJson("resources/index.json", output);
         context.report().addCount(ID, "assets", files.size());
         context.report().addCount(ID, "external_dependencies", dependencyCount);
@@ -258,6 +307,15 @@ public final class ResourceStage implements ExportStage {
         }
     }
 
+    private void scanDefinition(ResourceLocation source, JsonElement json) {
+        if (source.equals(BLOCK_ATLAS)) return; // Sprite dependencies were selected in readAtlas.
+        if (source.getPath().startsWith("equipment/") && json.isJsonObject()) {
+            scanEquipment(json.getAsJsonObject());
+        } else {
+            scanJson(json, null, false, source);
+        }
+    }
+
     private void discoverDependencies(
         ExportContext context,
         ResourceLocation source,
@@ -265,15 +323,9 @@ public final class ResourceStage implements ExportStage {
     ) {
         String path = source.getPath().toLowerCase(Locale.ROOT);
         try {
-            if (source.equals(BLOCK_ATLAS)) return; // Dependencies are selected by sprite, never by directory.
             if (path.endsWith(".json")) {
                 try (Reader reader = Files.newBufferedReader(copied, StandardCharsets.UTF_8)) {
-                    JsonElement json = JsonParser.parseReader(reader);
-                    if (path.startsWith("equipment/") && json.isJsonObject()) {
-                        scanEquipment(json.getAsJsonObject());
-                    } else {
-                        scanJson(json, null, false, source);
-                    }
+                    scanDefinition(source, JsonParser.parseReader(reader));
                 }
             } else if (path.endsWith(".obj")) {
                 for (String line : Files.readAllLines(copied, StandardCharsets.UTF_8)) {

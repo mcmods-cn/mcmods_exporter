@@ -234,6 +234,7 @@ public abstract class RecipeLayoutStage implements ExportStage {
         // JEI creates category extras lazily. Widget positions are final after the first draw.
         JsonArray serializedSlots = layout.slots();
         JeiSlotSemantics.enrich(serializedSlots, drawnProbabilities);
+        JeiLayoutTemplateJson.prepareForImport(serializedSlots, canvasWidth, canvasHeight);
         JeiLayoutTemplateJson.Split split = JeiLayoutTemplateJson.split(serializedSlots);
         renderTemplateBackground(context, entry, layout, split.templateId(), canvasWidth, canvasHeight);
 
@@ -443,7 +444,8 @@ public abstract class RecipeLayoutStage implements ExportStage {
             if (categoryMetadata != null) {
                 categoryMetadata.addProperty("template_count", templateArray.size());
                 categoryMetadata.addProperty("background_count", templateArray.size());
-                categoryMetadata.addProperty("exported_recipe_count", recipes.size());
+                // Preserve indexed recipes whose layout could not be drawn.
+                categoryMetadata.addProperty("exported_recipe_count", categoryMetadata.get("recipe_count").getAsInt());
             }
 
             try {
@@ -470,7 +472,8 @@ public abstract class RecipeLayoutStage implements ExportStage {
         indexJson.addProperty("schema_version", "mcmods-jei-categories/v7");
         indexJson.addProperty("category_count", categoryIndex.size());
         indexJson.addProperty("recipe_count", recipeIndex.size());
-        indexJson.addProperty("layout_sample_count", entries.size());
+        // The importer joins this count to indexed layouts, not template-only samples.
+        indexJson.addProperty("layout_sample_count", JeiLayoutTemplateJson.layoutCount(recipeIndex));
         indexJson.add("filter_summary", filterSummary);
         indexJson.add("categories", categoryIndex);
         indexJson.add("recipes", recipeIndex);

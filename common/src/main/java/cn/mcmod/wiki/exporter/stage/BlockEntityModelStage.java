@@ -205,14 +205,22 @@ public final class BlockEntityModelStage implements ExportStage {
             return null;
         }
         ObjVertexConsumer consumer = new ObjVertexConsumer();
-        renderer.render(
-            blockEntity,
-            0.0F,
-            new PoseStack(),
-            renderType -> consumer,
-            LightTexture.FULL_BRIGHT,
-            OverlayTexture.NO_OVERLAY
-        );
+        // BannerRenderer reads game time from the level for its cloth animation.
+        boolean attachLevel = blockEntity instanceof net.minecraft.world.level.block.entity.BannerBlockEntity
+            && blockEntity.getLevel() == null;
+        if (attachLevel) blockEntity.setLevel(context.minecraft().level);
+        try {
+            renderer.render(
+                blockEntity,
+                0.0F,
+                new PoseStack(),
+                renderType -> consumer,
+                LightTexture.FULL_BRIGHT,
+                OverlayTexture.NO_OVERLAY
+            );
+        } finally {
+            if (attachLevel) blockEntity.setLevel(null);
+        }
         if (consumer.vertexCount() == 0) {
             context.report().addCount(ID, "empty_runtime_mesh", 1);
             return null;

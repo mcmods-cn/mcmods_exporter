@@ -29,7 +29,7 @@ public final class CompatibilityStage extends OnceStage {
         capabilities.add(capability("biome_entity_spawns", context.minecraft().level == null ? "unavailable" : "available", "runtime_biome_registry"));
         capabilities.add(capability("recipes", context.recipeStatus(), context.recipeSource()));
         RecipeViewer viewer = RecipeViewer.current();
-        boolean layouts = context.config().moduleEnabled("jei") && context.config().profile().includesImages()
+        boolean layouts = viewer.hasViewer() && context.config().moduleEnabled("jei") && context.config().profile().includesImages()
             && java.nio.file.Files.isRegularFile(context.root().resolve("recipes/jei/categories.json"));
         String status = !layouts ? "unavailable" : "jei".equals(viewer.source()) ? "available" : "degraded";
         capabilities.add(capability("jei_layouts", status, viewer.source()));

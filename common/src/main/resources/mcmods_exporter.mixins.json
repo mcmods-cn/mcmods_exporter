@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "cn.mcmod.wiki.exporter.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "refmap": "mcmods_exporter.refmap.json",
+  "client": ["ExportRenderTargetMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

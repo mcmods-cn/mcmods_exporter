@@ -35,6 +35,14 @@ public final class OffscreenRenderer {
     private static final int PNG_END_CRC = 0xae426082;
     private static final int MAX_PNG_CHUNKS = 64;
 
+    // RenderStateShard.MAIN_TARGET rebinds Minecraft's target before each batch in 1.21.4.
+    // Redirect that lookup only while the render thread draws this export pass.
+    private static final ThreadLocal<RenderTarget> CAPTURE_TARGET = new ThreadLocal<>();
+
+    public static RenderTarget captureTarget() {
+        return CAPTURE_TARGET.get();
+    }
+
     private OffscreenRenderer() {
     }
 
@@ -139,6 +147,7 @@ public final class OffscreenRenderer {
     ) throws Exception {
         RenderSystem.assertOnRenderThread();
         Minecraft minecraft = Minecraft.getInstance();
+        RenderTarget previous = CAPTURE_TARGET.get();
         RenderTarget mainTarget = minecraft.getMainRenderTarget();
         TextureTarget target = new TextureTarget(pixelWidth, pixelHeight, true);
         Matrix4fStack modelView = RenderSystem.getModelViewStack();
@@ -148,6 +157,7 @@ public final class OffscreenRenderer {
             target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
             target.clear();
             target.bindWrite(true);
+            CAPTURE_TARGET.set(target);
             RenderSystem.setProjectionMatrix(
                 new Matrix4f().setOrtho(0.0F, logicalWidth, logicalHeight, 0.0F, 1000.0F, 21000.0F),
                 ProjectionType.ORTHOGRAPHIC
@@ -178,6 +188,8 @@ public final class OffscreenRenderer {
             }
             return List.of();
         } finally {
+            if (previous == null) CAPTURE_TARGET.remove();
+            else CAPTURE_TARGET.set(previous);
             modelView.popMatrix();
             RenderSystem.restoreProjectionMatrix();
             target.destroyBuffers();

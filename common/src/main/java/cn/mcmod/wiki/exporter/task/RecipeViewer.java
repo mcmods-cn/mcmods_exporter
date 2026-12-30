@@ -14,6 +14,7 @@ public abstract class RecipeViewer {
     }
 
     public static RecipeViewer current() { return current; }
+    public boolean hasViewer() { return !"no_recipe_viewer".equals(source()); }
     public boolean ready() { return true; }
     public String source() { return "no_recipe_viewer"; }
     public List<ExportStage> stages(boolean images) { return List.of(); }

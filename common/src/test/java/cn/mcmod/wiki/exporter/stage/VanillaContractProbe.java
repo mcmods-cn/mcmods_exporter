@@ -152,6 +152,11 @@ public final class VanillaContractProbe {
                 assertTrue(paths.add(row.get("id").getAsString()));
                 assertEquals(row.get("size_bytes").getAsLong(), Files.size(context.root().resolve(row.get("path").getAsString())));
             }
+            var definitions = index.getAsJsonObject("client_definitions");
+            for (String id : definitions.keySet()) {
+                assertTrue(paths.add(id), id);
+                assertTrue(definitions.get(id).isJsonObject(), id);
+            }
             for (String folder : List.of("items", "blockstates", "models/item", "models/block", "textures/item")) {
                 var resources = manager.listResources(folder, id -> id.getPath().endsWith(".json") || id.getPath().endsWith(".png"));
                 assertFalse(resources.isEmpty(), folder);

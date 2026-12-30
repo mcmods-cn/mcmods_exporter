@@ -318,16 +318,15 @@ public final class RegistryDataStage implements ExportStage {
     }
 
     private static JsonObject keyMappingJson(ExportContext context, KeyMapping mapping, boolean vanilla) {
-        if (!isRelevantKeyMapping(context, mapping.getName(), mapping.getCategory(), vanilla)) {
+        String owner = mappingOwner(mapping.getName(), mapping.getCategory(), context.config().namespaces(), vanilla);
+        if (owner == null && (!context.config().namespaces().isEmpty()
+            || keyTranslationMatchesNamespaces(mapping.getName(), java.util.Collections.singleton("mcmods_exporter")))) {
             return null;
         }
         JsonObject json = new JsonObject();
-        json.addProperty("id", mapping.getName());
-        json.addProperty("source_mod_id", vanilla ? "minecraft" : matchingNamespace(
-            mapping.getName(),
-            mapping.getCategory(),
-            context.config().namespaces()
-        ));
+        json.addProperty("id", mappingId(mapping.getName(), owner));
+        if (owner != null) json.addProperty("namespace", owner);
+        json.addProperty("source_mod_id", vanilla ? "minecraft" : owner == null ? "unknown" : owner);
         json.addProperty("source_detection", vanilla ? "vanilla_options_field" : "translation_key_namespace");
         json.addProperty("translation_key", mapping.getName());
         json.add("names", context.names(mapping.getName()));
@@ -565,36 +564,36 @@ public final class RegistryDataStage implements ExportStage {
         return false;
     }
 
-    private static boolean isRelevantKeyMapping(ExportContext context, String name, String category, boolean vanilla) {
-        if (context.config().namespaces().isEmpty()) {
-            return !keyTranslationMatchesNamespaces(name, List.of("mcmods_exporter"));
-        }
-        return keyMappingMatchesSelection(name, category, context.config().namespaces(), vanilla);
+    static boolean keyMappingMatchesSelection(String name, String category, Iterable<String> namespaces, boolean vanilla) {
+        return mappingOwner(name, category, namespaces, vanilla) != null;
     }
 
-    static boolean keyMappingMatchesSelection(
-        String name,
-        String category,
-        Iterable<String> namespaces,
-        boolean vanilla
-    ) {
-        for (String namespace : namespaces) {
-            if (vanilla && namespace.equals("minecraft")) {
-                return true;
+    static String mappingOwner(String name, String category, Iterable<String> namespaces, boolean vanilla) {
+        if (vanilla) {
+            for (String namespace : namespaces) {
+                if ("minecraft".equals(namespace)) return namespace;
+            }
+            return null;
+        }
+        // A direct binding prefix takes precedence over a shared category.
+        for (String owner : namespaces) {
+            if (hasOwnerPrefix(name, owner)) return owner;
+        }
+        for (String key : new String[] {name, category}) {
+            for (String owner : namespaces) {
+                if (keyTranslationMatchesNamespaces(key, java.util.Collections.singleton(owner))) return owner;
             }
         }
-        return keyTranslationMatchesNamespaces(name, namespaces)
-            || keyTranslationMatchesNamespaces(category, namespaces);
+        return null;
     }
 
-    private static String matchingNamespace(String name, String category, Iterable<String> namespaces) {
-        for (String namespace : namespaces) {
-            if (keyTranslationMatchesNamespaces(name, List.of(namespace))
-                || keyTranslationMatchesNamespaces(category, List.of(namespace))) {
-                return namespace;
-            }
-        }
-        return "unknown";
+    private static boolean hasOwnerPrefix(String name, String owner) {
+        return name.startsWith(owner + ".") || name.startsWith("key." + owner + ".");
+    }
+
+    static String mappingId(String name, String owner) {
+        if (owner == null || hasOwnerPrefix(name, owner)) return name;
+        return owner + "." + name;
     }
 
     private static Set<KeyMapping> vanillaKeyMappings(Object options) {
