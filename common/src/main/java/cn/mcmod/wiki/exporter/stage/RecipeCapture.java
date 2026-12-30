@@ -152,6 +152,7 @@ final class RecipeCapture {
         JsonObject parameters = RecipeParameterExtractor.extract(recipe);
         json.addProperty("parameter_count", parameters.size());
         json.add("parameters", parameters);
+        RecipeLayoutNormalizer.finishBaseRecipe(json);
         return new Row(id, json, layout, List.copyOf(failures));
     }
 

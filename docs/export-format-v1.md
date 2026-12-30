@@ -176,3 +176,4 @@ Mekanism 10.7 使用统一的 `mekanism.api.chemical.ChemicalStack`。为兼容 
 - 服务器运行时独有的战利品表由游戏编解码器提供定义。集成服务器的进度图标使用服务器注册表编码。模型的编辑器字段 `texture_size` 不参与网站渲染，导出时会移除。
 - Fabric 没有配方查看器时，完整导出会生成类别与配方数均为零的 v7 索引，并将 `jei_layouts` 标记为 `unavailable`。原版配方仍写入 `recipes/recipes.json`。
 - `resources/index.json` 的 `client_definitions` 以资源 ID 保存 `items/`、`equipment/` 和引用的图集定义。`model_light_emission` 记录模型 ID 和从零开始的元素序号对应的发光值。网站当前只解析单独发布的模型、方块状态和贴图文件。两个可选字段供离线工具读取。
+- 基础配方的 `serializer` 保留实际注册 ID。未注册的序列化器使用导出器占位符 `mcmods_exporter:unregistered` 并标记 `serializer_source=unregistered`。 无法取得有效网格尺寸的有序基础配方降级为 `layout_kind=unknown` 和 `ordered=null`。
