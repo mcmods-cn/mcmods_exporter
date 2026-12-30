@@ -15,7 +15,7 @@
 
 ## ID 与路径
 
-- 游戏注册对象使用完整的 `namespace:path`。`registries/mods.json` 的 `id` 是加载器的 Mod ID，例如 `minecraft`。`registries/key_mappings.json` 的 `id` 是按键翻译键，例如 `key.example.open_menu`。
+- 游戏注册对象使用完整的 `namespace:path`。`registries/mods.json` 的 `id` 是加载器的 Mod ID，例如 `minecraft`。按命名空间导出时，`registries/key_mappings.json` 用 `namespace` 标明归属。已有归属前缀的 `id` 保持原样，例如 `key.example.open_menu`。只有分类或原版选项能确定归属时，导出器给 ID 加上归属前缀，例如 `minecraft.key.jump`。`translation_key` 保留原始翻译键。
 - JSON 内始终使用 `/`；磁盘路径保留 ID 的子目录结构。
 - PNG 路径由类别、尺寸、命名空间和 ID 路径直接组成，不需要转义冒号。
 - 客户端资源只保留网页直接使用的生效 blockstate、模型与贴图。配方、进度、Tag 和语言只保留已经解析、合并、规范化后的 JSON；世界生成与战利品表保留规范化索引和必要的生效原始 JSON，结构从 `mcmods-structures/v2` 起只保留顶层注册结构，不再复制内部 NBT 零件。
@@ -160,3 +160,11 @@ Mekanism 1.20.1 的四套 ChemicalStack 全部保留，但必须分开入库：`
 - 删除、改名或改变字段语义时提升 `/vN`。
 - 导入端应忽略未知字段。
 - Minecraft 版本和加载器版本只属于 manifest 元数据，不改变 Schema 版本。
+
+## 网站导入边界
+
+网站按项目分配命名空间。请指定项目拥有的命名空间，使用 `all` 配置和默认模块。全命名空间导出及单独的图片或数据包可供离线处理。
+
+- `worldgen/data_files.json` 的 `files` 和 `count` 只统计所选命名空间。引用的外部文件保留在原 ZIP 路径，其索引放在可选的 `external_files` 数组。解析嵌套战利品时仍可使用这些定义。清单中的 `loot_tables` 统计实际发布的表条目。
+- 配方索引中的 `layout_sample_count` 统计 `layout_available=true` 的摘要。只采样模板的展示数另见 `filter_summary.template_only_recipe_presentations`。每类的 `exported_recipe_count` 统计已发布摘要，v2 绑定集合的 `count` 统计可用布局。
+- 超出画布的槽位保留候选项，标记为无可用坐标。物品绑定以堆叠数量为准。其他绑定的数量超过 9,007,199,254,740,991 时，导出器将原值保存在可选字段 `amount_exact` 的十进制字符串中，省略 `amount`。网站将此类数量视为未知。

@@ -54,6 +54,7 @@ public final class RegistryDataStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
+        java.util.Set<KeyBinding> vanillaMappings = vanillaKeyMappings(context.minecraft().gameSettings);
         add(context, "items", () -> itemRows(context, false), row -> itemJson(context, row.getKey(), row.getValue()));
         add(context, "blocks", () -> itemRows(context, true), row -> blockJson(context, row.getKey(), row.getValue()));
         add(context, "entity_types", () -> selected(context, ForgeRegistries.ENTITIES.getKeys()), id ->
@@ -106,9 +107,13 @@ public final class RegistryDataStage implements ExportStage {
         add(context, KEY_MAPPINGS, () -> Arrays.stream(context.minecraft().gameSettings.keyBindings)
             .sorted(Comparator.comparing(KeyBinding::getKeyDescription)).collect(Collectors.toList()), mapping -> {
             String key = mapping.getKeyDescription(), category = mapping.getKeyCategory();
-            if (!isRelevantKeyMapping(context, key, category) && !context.config().namespaces().contains("minecraft")) return null;
+            boolean vanilla = vanillaMappings.contains(mapping);
+            String owner = mappingOwner(key, category, context.config().namespaces(), vanilla);
+            if (owner == null && (!context.config().namespaces().isEmpty()
+                || keyTranslationMatchesNamespaces(key, ImmutableList.of("mcmods_exporter")))) return null;
             JsonObject row = new JsonObject();
-            row.addProperty("id", key);
+            row.addProperty("id", mappingId(key, owner));
+            if (owner != null) row.addProperty("namespace", owner);
             row.addProperty("translation_key", key);
             row.add("names", context.names(key));
             row.addProperty("category_translation_key", category);
@@ -348,12 +353,46 @@ public final class RegistryDataStage implements ExportStage {
         return false;
     }
 
-    private static boolean isRelevantKeyMapping(ExportContext context, String name, String category) {
-        if (context.config().namespaces().isEmpty()) {
-            return !keyTranslationMatchesNamespaces(name, ImmutableList.of("mcmods_exporter"));
+    static String mappingOwner(String name, String category, Iterable<String> namespaces, boolean vanilla) {
+        if (vanilla) {
+            for (String namespace : namespaces) {
+                if ("minecraft".equals(namespace)) return namespace;
+            }
+            return null;
         }
-        return keyTranslationMatchesNamespaces(name, context.config().namespaces())
-            || keyTranslationMatchesNamespaces(category, context.config().namespaces());
+        // A direct binding prefix takes precedence over a shared category.
+        for (String owner : namespaces) {
+            if (hasOwnerPrefix(name, owner)) return owner;
+        }
+        for (String key : new String[] {name, category}) {
+            for (String owner : namespaces) {
+                if (keyTranslationMatchesNamespaces(key, java.util.Collections.singleton(owner))) return owner;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasOwnerPrefix(String name, String owner) {
+        return name.startsWith(owner + ".") || name.startsWith("key." + owner + ".");
+    }
+
+    static String mappingId(String name, String owner) {
+        if (owner == null || hasOwnerPrefix(name, owner)) return name;
+        return owner + "." + name;
+    }
+
+    private static java.util.Set<KeyBinding> vanillaKeyMappings(Object options) {
+        java.util.Set<KeyBinding> mappings = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (java.lang.reflect.Field field : options.getClass().getFields()) {
+            if (!KeyBinding.class.isAssignableFrom(field.getType())) continue;
+            try {
+                Object value = field.get(options);
+                if (value instanceof KeyBinding) mappings.add((KeyBinding) value);
+            } catch (IllegalAccessException ignored) {
+                // Non-public loader fields cannot establish vanilla ownership.
+            }
+        }
+        return mappings;
     }
 
     private static boolean writeRegistry(ExportContext context, RegistryDump<?> registry) throws IOException {

@@ -29,6 +29,7 @@ public final class WorldgenDataStage implements ExportStage {
     private final Map<String,JsonObject> definitions = new TreeMap<>();
     private final Map<ResourceLocation,JsonObject> tables = new TreeMap<>();
     private final JsonArray files = new JsonArray();
+    private final JsonArray externalFiles = new JsonArray();
     private LootTableManager manager;
     @Override public String id() { return ID; }
 
@@ -215,16 +216,22 @@ public final class WorldgenDataStage implements ExportStage {
         fileIndex.addProperty("remote_server_data_complete", false);
         fileIndex.addProperty("count", files.size());
         fileIndex.add("files", files);
+        if (externalFiles.size() != 0) fileIndex.add("external_files", externalFiles);
         context.writeJson("worldgen/data_files.json", fileIndex);
         JsonArray rows = new JsonArray();
         Map<String,Integer> categories = new TreeMap<>();
-        int dependencies = 0, pools = 0;
+        int dependencies = 0, pools = 0, publishedDefinitions = 0;
         for (Map.Entry<ResourceLocation,JsonObject> entry : tables.entrySet()) {
             JsonObject row = entry.getValue();
-            if (!context.matches(entry.getKey())) dependencies++;
+            // External definitions still resolve nested loot, but have no import revision.
+            if (!context.matches(entry.getKey())) {
+                dependencies++;
+                continue;
+            }
             categories.merge(lootTableCategory(entry.getKey()), 1, Integer::sum);
             JsonObject definition = definitions.get(entry.getKey().toString());
             if (definition != null) {
+                publishedDefinitions++;
                 addLootSummary(row, definition, definitions);
                 pools += row.getAsJsonArray("pools").size();
             }
@@ -243,8 +250,8 @@ public final class WorldgenDataStage implements ExportStage {
         index.add("predicates", new JsonArray());
         index.add("item_modifiers", new JsonArray());
         index.addProperty("pools_format", "mcmods-normalized-loot-pools/v1");
-        index.addProperty("definition_count", definitions.size());
-        index.addProperty("definition_missing_count", tables.size() - definitions.size());
+        index.addProperty("definition_count", publishedDefinitions);
+        index.addProperty("definition_missing_count", rows.size() - publishedDefinitions);
         index.addProperty("normalized_pool_count", pools);
         context.writeJson("worldgen/loot_tables.json", index);
         context.report().addCount(ID, "loot_tables", rows.size());
@@ -286,7 +293,7 @@ public final class WorldgenDataStage implements ExportStage {
         file.addProperty("object_id", id.toString());
         file.addProperty("path", path);
         file.addProperty("size_bytes", Files.size(target));
-        files.add(file);
+        (context.matches(source) ? files : externalFiles).add(file);
         row.addProperty("definition_available", true);
         row.addProperty("data_path", path);
         row.add("definition", definition);
