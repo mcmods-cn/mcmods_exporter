@@ -19,7 +19,7 @@
   "$defs": {
     "recipe": {
       "type": "object",
-      "required": ["schema_version", "recipe_type_id", "recipe_id", "recipe_id_source", "recipe_id_canonical", "source_mod_id", "source_mod_version", "source_mod_id_source", "origin_kind", "recipe_key", "template_id", "render_locale", "parameter_count", "parameters", "binding_count", "bindings"],
+      "required": ["schema_version", "recipe_type_id", "recipe_id", "recipe_id_source", "recipe_id_canonical", "source_mod_id", "source_mod_version", "source_mod_id_source", "origin_kind", "recipe_key", "template_id", "render_locale", "parameter_count", "parameters", "binding_count", "bindings", "layout_kind", "ordered", "layout_classification_source"],
       "properties": {
         "schema_version": { "const": "mcmods-jei-recipe-bindings/v2" },
         "recipe_type_id": { "type": "string" },

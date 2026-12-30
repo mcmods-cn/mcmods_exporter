@@ -19,6 +19,23 @@ final class RecipeLayoutNormalizer {
     private RecipeLayoutNormalizer() {
     }
 
+    static void finishBaseRecipe(JsonObject row) {
+        // A mod may return an unregistered serializer. Preserve the row and mark the
+        // exporter fallback explicitly instead of attributing it to a game codec.
+        if (!row.has("serializer")) {
+            row.addProperty("serializer", "mcmods_exporter:unregistered");
+            row.addProperty("serializer_source", "unregistered");
+        }
+        // A serializer ID alone cannot tell the importer the grid dimensions.
+        if ("shaped".equals(row.get("layout_kind").getAsString())
+            && (!row.has("width") || !row.has("height")
+                || row.get("width").getAsInt() <= 0 || row.get("height").getAsInt() <= 0)) {
+            row.remove("width");
+            row.remove("height");
+            write(row, new NormalizedLayout("unknown", null, "unavailable"));
+        }
+    }
+
     static void write(JsonObject target, Object recipeLike) {
         if (!(recipeLike instanceof Recipe<?>)) {
             write(target, new NormalizedLayout("unknown", null, "unavailable"));

@@ -169,3 +169,4 @@ Mekanism 1.20.1 的四套 ChemicalStack 全部保留，但必须分开入库：`
 - 配方索引中的 `layout_sample_count` 统计 `layout_available=true` 的摘要。只采样模板的展示数另见 `filter_summary.template_only_recipe_presentations`。每类的 `exported_recipe_count` 统计已发布摘要，v2 绑定集合的 `count` 统计可用布局。
 - 超出画布的槽位保留候选项，标记为无可用坐标。物品绑定以堆叠数量为准。其他绑定的数量超过 9,007,199,254,740,991 时，导出器将原值保存在可选字段 `amount_exact` 的十进制字符串中，省略 `amount`。网站将此类数量视为未知。
 - Fabric 没有配方查看器时，完整导出会生成类别与配方数均为零的 v7 索引，并将 `jei_layouts` 标记为 `unavailable`。原版配方仍写入 `recipes/recipes.json`。
+- 基础配方的 `serializer` 保留实际注册 ID。未注册的序列化器使用导出器占位符 `mcmods_exporter:unregistered` 并标记 `serializer_source=unregistered`。 无法取得有效网格尺寸的有序基础配方降级为 `layout_kind=unknown` 和 `ordered=null`。
