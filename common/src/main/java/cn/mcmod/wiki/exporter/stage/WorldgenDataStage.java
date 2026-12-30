@@ -160,21 +160,26 @@ public final class WorldgenDataStage implements ExportStage {
             resourceSource = "installed_mod_fallback";
         }
 
+        // A referenced file is useful for resolution without granting its namespace
+        // a catalog revision. Keep its source file and index it separately.
+        Map<String, DataFile> catalogFiles = new TreeMap<>();
+        files.forEach((key, file) -> {
+            if (context.matches(file.resourceId())) catalogFiles.put(key, file);
+        });
         return List.<IndexWriter>of(
             () -> writeRegistryIndex(context, registries),
             () -> writeDataFileIndex(context, files, resourceSource),
-            () -> writeDimensions(context, registries, runtimeDefinitions, files),
-            () -> writeBiomes(context, registries, runtimeDefinitions, files),
+            () -> writeDimensions(context, registries, runtimeDefinitions, catalogFiles),
+            () -> writeBiomes(context, registries, runtimeDefinitions, catalogFiles),
             () -> writeEntitySpawns(context),
-            () -> writeNaturalGeneration(context, registries, runtimeDefinitions, dependencyDefinitions, files),
-            () -> writeStructures(context, registries, runtimeDefinitions, files, omittedStructureTemplates),
+            () -> writeNaturalGeneration(context, registries, runtimeDefinitions, dependencyDefinitions, catalogFiles),
+            () -> writeStructures(context, registries, runtimeDefinitions, catalogFiles, omittedStructureTemplates),
             () -> {
                 writeLootTables(context, files);
                 context.report().addCount(ID, "runtime_registries", registries.size());
                 context.report().addCount(ID, "runtime_definitions", runtimeDefinitions.values().stream().mapToInt(Map::size).sum());
-                context.report().addCount(ID, "data_files", files.size());
+                context.report().addCount(ID, "data_files", catalogFiles.size());
                 context.report().addCount(ID, "omitted_structure_templates", omittedStructureTemplates);
-                context.report().addCount(ID, "loot_tables", countKind(files, "loot_table"));
             }
         ).iterator();
     }
@@ -529,6 +534,7 @@ public final class WorldgenDataStage implements ExportStage {
         String resourceSource
     ) throws Exception {
         JsonArray data = new JsonArray();
+        JsonArray external = new JsonArray();
         for (DataFile file : files.values()) {
             JsonObject item = new JsonObject();
             item.addProperty("kind", file.kind());
@@ -537,7 +543,7 @@ public final class WorldgenDataStage implements ExportStage {
             item.addProperty("source_mod_id", file.sourceModId());
             item.addProperty("path", exportPath(context, file.target()));
             item.addProperty("size_bytes", file.size());
-            data.add(item);
+            (context.matches(file.resourceId()) ? data : external).add(item);
         }
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-worldgen-files/v1");
@@ -545,6 +551,7 @@ public final class WorldgenDataStage implements ExportStage {
         root.addProperty("remote_server_data_complete", !resourceSource.equals("installed_mod_fallback"));
         root.addProperty("count", data.size());
         root.add("files", data);
+        if (external.size() > 0) root.add("external_files", external);
         context.writeJson("worldgen/data_files.json", root);
     }
 
@@ -1916,14 +1923,14 @@ public final class WorldgenDataStage implements ExportStage {
         for (IndexedObject entry : tables.values()) {
             JsonObject json = baseId(entry.id);
             String category = lootTableCategory(entry.id);
-            categoryCounts.merge(category, 1, Integer::sum);
-            boolean selectedNamespace = context.matches(entry.id);
-            if (!selectedNamespace) {
+            if (!context.matches(entry.id)) {
                 dependencyCount++;
+                continue;
             }
+            categoryCounts.merge(category, 1, Integer::sum);
             json.addProperty("category", category);
-            json.addProperty("selected_namespace", selectedNamespace);
-            json.addProperty("inclusion_reason", selectedNamespace ? "target_namespace" : "external_namespace");
+            json.addProperty("selected_namespace", true);
+            json.addProperty("inclusion_reason", "target_namespace");
             json.addProperty("runtime_loaded", entry.runtime);
             boolean definitionAvailable = false;
             if (entry.file != null) {
@@ -1971,6 +1978,8 @@ public final class WorldgenDataStage implements ExportStage {
         root.add("predicates", predicates);
         root.add("item_modifiers", itemModifiers);
         context.writeJson("worldgen/loot_tables.json", root);
+        // Runtime-only tables (notably minecraft:empty) are rows without files.
+        context.report().addCount(ID, "loot_tables", data.size());
         context.report().addCount(ID, "loot_table_definitions", definitionCount);
         context.report().addCount(ID, "normalized_loot_pools", normalizedPoolCount);
         context.report().addCount(ID, "loot_predicates", predicates.size());
@@ -2356,10 +2365,6 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static String exportPath(ExportContext context, Path path) {
         return context.root().relativize(path).toString().replace('\\', '/');
-    }
-
-    private static int countKind(Map<String, DataFile> files, String kind) {
-        return (int) files.values().stream().filter(file -> file.kind().equals(kind)).count();
     }
 
     private record Classification(String kind, String objectPath) {

@@ -29,7 +29,7 @@ public final class CompatibilityStage extends OnceStage {
         capabilities.add(capability("biome_entity_spawns", context.minecraft().level == null ? "unavailable" : "available", "runtime_biome_registry"));
         String jeiStatus = jeiRuntimeAvailable() ? "available" : "unavailable";
         capabilities.add(capability("jei_layouts", jeiStatus, "required_jei_runtime"));
-        capabilities.add(capability(JeiRecipeGuiStage.ID, jeiStatus, "jei_11_category_builder_and_offscreen_background"));
+        capabilities.add(capability(JeiRecipeGuiStage.ID, jeiStatus, Platform.isFabric() ? "jei_10_category_builder_and_offscreen_background" : "jei_9_dual_layout_and_offscreen_background"));
 
         JsonObject root = new JsonObject();
         root.addProperty("schema_version", "mcmods-capabilities/v1");
