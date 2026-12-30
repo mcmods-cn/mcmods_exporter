@@ -2,7 +2,7 @@
   "schema_version": "mcmods-jei-categories/v7",
   "category_count": 1,
   "recipe_count": 0,
-  "layout_sample_count": 4,
+  "layout_sample_count": 0,
   "filter_summary": {
     "policy": "source_recipe_namespace_with_recipe_id_deduplication",
     "discovered_recipe_presentations": 4,

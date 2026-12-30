@@ -130,7 +130,16 @@ public final class ExportContext {
         JsonFiles.write(ExportPaths.safeResolve(root, relativePath), json);
     }
 
+    private RegistryAccess registryAccess() {
+        return minecraft != null && minecraft.level != null ? minecraft.level.registryAccess() : RegistryAccess.EMPTY;
+    }
+
     public JsonObject stackJson(ItemStack stack) {
+        return stackJson(stack, registryAccess(), (id, failure) -> report.error("components", id, failure));
+    }
+
+    public static JsonObject stackJson(ItemStack stack, RegistryAccess access,
+                                       java.util.function.BiConsumer<ResourceLocation, Throwable> onFailure) {
         JsonObject json = new JsonObject();
         if (stack == null || stack.isEmpty()) {
             json.addProperty("empty", true);
@@ -138,7 +147,7 @@ public final class ExportContext {
         }
         json.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
         json.addProperty("count", stack.getCount());
-        addComponents(json, "components", stack.getComponentsPatch(), BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        addComponents(json, "components", stack.getComponentsPatch(), BuiltInRegistries.ITEM.getKey(stack.getItem()), access, onFailure);
         var customData = stack.get(DataComponents.CUSTOM_DATA);
         if (customData != null && !customData.isEmpty()) {
             json.addProperty("nbt_snbt", customData.copyTag().toString());
@@ -148,17 +157,21 @@ public final class ExportContext {
 
     /** Use the game's persistent format, including removed defaults and registry references. */
     public void addComponents(JsonObject json, String key, DataComponentPatch patch, ResourceLocation id) {
+        addComponents(json, key, patch, id, registryAccess(), (resource, failure) -> report.error("components", resource, failure));
+    }
+
+    private static void addComponents(JsonObject json, String key, DataComponentPatch patch, ResourceLocation id,
+                                      RegistryAccess access, java.util.function.BiConsumer<ResourceLocation, Throwable> onFailure) {
         if (patch.isEmpty()) {
             return;
         }
         try {
-            var access = minecraft != null && minecraft.level != null
-                ? minecraft.level.registryAccess() : RegistryAccess.EMPTY;
             var ops = RegistryOps.create(NbtOps.INSTANCE, access);
             json.addProperty(key, DataComponentPatch.CODEC.encodeStart(ops, patch).getOrThrow().toString());
         } catch (Throwable failure) {
             // A mod codec may require server-only state. Keep the stack identity.
-            report.error("components", id, failure);
+            ExportReport.rethrowFatal(failure);
+            onFailure.accept(id, failure);
         }
     }
 }

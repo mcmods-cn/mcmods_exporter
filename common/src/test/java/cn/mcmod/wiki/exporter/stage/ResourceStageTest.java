@@ -36,6 +36,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResourceStageTest {
     @Test
+    void vanillaEditorMetadataIsRemovedBeforeIndexing(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("heavy_core.json");
+        Files.writeString(file, "{\"texture_size\":[16,16],\"textures\":{\"all\":\"block/heavy_core\"}}");
+        ResourceStage.normalizeModel(file);
+        var model = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        assertFalse(model.has("texture_size"));
+        assertEquals("block/heavy_core", model.getAsJsonObject("textures").get("all").getAsString());
+    }
+
+    @Test
     void visitsOneAssetPerStepAndIndexesTheSortedDependencyClosure(@TempDir Path directory) throws IOException {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

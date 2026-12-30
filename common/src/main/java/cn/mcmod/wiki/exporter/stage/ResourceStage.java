@@ -128,12 +128,26 @@ public final class ResourceStage implements ExportStage {
             }
             Path target = ExportPaths.resourceFile(context.root(), "assets", next.id);
             ExportFiles.copy(target, found.get()::open);
+            if (next.id.getPath().startsWith("models/") && next.id.getPath().endsWith(".json")) {
+                normalizeModel(target);
+            }
             long size = Files.size(target);
             String kind = kind(next.id.getPath());
             exported.put(next.id.toString(), new ExportedResource(next.id, target, kind, next.reason, size));
             discoverDependencies(context, next.id, target);
         } catch (Throwable throwable) {
             context.report().error(ID, next.id, throwable);
+        }
+    }
+
+    // Blockbench's root texture_size is editor metadata (including on vanilla heavy_core).
+    // The server projects only render fields. Leave ordinary model bytes untouched.
+    static void normalizeModel(Path target) throws IOException {
+        String text = Files.readString(target, StandardCharsets.UTF_8);
+        if (!text.contains("\"texture_size\"")) return;
+        JsonObject model = JsonParser.parseString(text).getAsJsonObject();
+        if (model.remove("texture_size") != null) {
+            cn.mcmod.wiki.exporter.util.JsonFiles.write(target, model);
         }
     }
 

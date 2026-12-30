@@ -19,6 +19,45 @@ final class JeiLayoutTemplateJson {
     private JeiLayoutTemplateJson() {
     }
 
+    // The importer accepts unavailable coordinates, but rejects a declared rectangle
+    // outside the canvas. Keep alternatives even for hidden/scrolling widget slots.
+    static void prepareForImport(JsonArray slots, int width, int height) {
+        for (JsonElement element : slots) {
+            JsonObject slot = element.getAsJsonObject();
+            JsonObject rect = object(slot, "rect");
+            if (rect != null) {
+                int x = integer(rect, "x"), y = integer(rect, "y");
+                int w = integer(rect, "width"), h = integer(rect, "height");
+                if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > width - w || y > height - h) {
+                    slot.remove("rect");
+                    slot.remove("visual_rect");
+                }
+            }
+            if (!slot.has("alternatives")) continue;
+            for (JsonElement value : slot.getAsJsonArray("alternatives")) {
+                JsonObject candidate = value.getAsJsonObject();
+                if (!candidate.has("amount")) continue;
+                long amount = candidate.get("amount").getAsLong();
+                if (candidate.has("count")) {
+                    // Native item counts are authoritative when a helper returns a different amount.
+                    candidate.addProperty("amount", candidate.get("count").getAsInt());
+                } else if (amount > 9_007_199_254_740_991L) {
+                    // The server decodes numbers through float64. Never round a native long.
+                    candidate.addProperty("amount_exact", Long.toString(amount));
+                    candidate.remove("amount");
+                }
+            }
+        }
+    }
+
+    static int layoutCount(JsonArray index) {
+        int count = 0;
+        for (JsonElement summary : index) {
+            if (summary.getAsJsonObject().get("layout_available").getAsBoolean()) count++;
+        }
+        return count;
+    }
+
     static Split split(JsonArray serializedSlots) {
         List<JsonObject> ordered = new ArrayList<>();
         for (JsonElement element : serializedSlots) {
