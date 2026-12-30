@@ -25,6 +25,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RegistryDataStageTest {
     @Test
+    void qualifiedKeyIdsRetainTheDeclaredOwnerAndOriginalTranslationKey() {
+        java.util.List<String> owners = java.util.Arrays.asList("minecraft", "tools", "example");
+        assertEquals("minecraft", RegistryDataStage.mappingOwner("key.jump", "key.categories.misc", owners, true));
+        assertEquals("minecraft.key.jump", RegistryDataStage.mappingId("key.jump", "minecraft"));
+        assertEquals("example", RegistryDataStage.mappingOwner("key.example.jump", "key.categories.tools", owners, false));
+        assertEquals("key.example.jump", RegistryDataStage.mappingId("key.example.jump", "example"));
+        assertEquals("example", RegistryDataStage.mappingOwner("key.action", "key.categories.example", owners, false));
+        assertEquals("example.key.action", RegistryDataStage.mappingId("key.action", "example"));
+        assertEquals("example.action", RegistryDataStage.mappingId("example.action", "example"));
+        assertEquals("key.jump", RegistryDataStage.mappingId("key.jump", null));
+    }
+
+    @Test
     void keyMappingOwnershipUsesWholeTranslationKeySegments() {
         assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.mekanism.mode", ImmutableList.of("mekanism")));
         assertTrue(RegistryDataStage.keyTranslationMatchesNamespaces("key.categories.create", ImmutableList.of("create")));

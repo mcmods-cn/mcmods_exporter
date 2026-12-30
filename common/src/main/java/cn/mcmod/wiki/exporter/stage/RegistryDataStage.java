@@ -78,6 +78,7 @@ public final class RegistryDataStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
+        java.util.Set<KeyMapping> vanillaMappings = vanillaKeyMappings(context.minecraft().options);
         // All access to game objects stays on the client thread. Reuse the full item
         // order for spawn eggs and breeding items even in a namespace-limited export.
         List<Map.Entry<ResourceKey<Item>, Item>> items = sortedEntries(Registry.ITEM);
@@ -95,7 +96,7 @@ public final class RegistryDataStage implements ExportStage {
         registries.add(new RegistryDump<>(KEY_MAPPINGS,
             () -> Arrays.stream(context.minecraft().options.keyMappings)
                 .sorted(Comparator.comparing(KeyMapping::getName)).collect(Collectors.toList()),
-            mapping -> keyMappingJson(context, mapping)));
+            mapping -> keyMappingJson(context, mapping, vanillaMappings.contains(mapping))));
         registries.add(new RegistryDump<>("mods",
             () -> Platform.getMods().stream().sorted(Comparator.comparing(Mod::getModId)).collect(Collectors.toList()),
             mod -> modJson(context, mod)));
@@ -277,12 +278,15 @@ public final class RegistryDataStage implements ExportStage {
         return json;
     }
 
-    private static JsonObject keyMappingJson(ExportContext context, KeyMapping mapping) {
-        if (!isRelevantKeyMapping(context, mapping.getName(), mapping.getCategory())) {
+    private static JsonObject keyMappingJson(ExportContext context, KeyMapping mapping, boolean vanilla) {
+        String owner = mappingOwner(mapping.getName(), mapping.getCategory(), context.config().namespaces(), vanilla);
+        if (owner == null && (!context.config().namespaces().isEmpty()
+            || keyTranslationMatchesNamespaces(mapping.getName(), java.util.Collections.singleton("mcmods_exporter")))) {
             return null;
         }
         JsonObject json = new JsonObject();
-        json.addProperty("id", mapping.getName());
+        json.addProperty("id", mappingId(mapping.getName(), owner));
+        if (owner != null) json.addProperty("namespace", owner);
         json.addProperty("translation_key", mapping.getName());
         json.add("names", context.names(mapping.getName()));
         json.addProperty("category_translation_key", mapping.getCategory());
@@ -468,12 +472,46 @@ public final class RegistryDataStage implements ExportStage {
         return false;
     }
 
-    private static boolean isRelevantKeyMapping(ExportContext context, String name, String category) {
-        if (context.config().namespaces().isEmpty()) {
-            return !keyTranslationMatchesNamespaces(name, ImmutableList.of("mcmods_exporter"));
+    static String mappingOwner(String name, String category, Iterable<String> namespaces, boolean vanilla) {
+        if (vanilla) {
+            for (String namespace : namespaces) {
+                if ("minecraft".equals(namespace)) return namespace;
+            }
+            return null;
         }
-        return keyTranslationMatchesNamespaces(name, context.config().namespaces())
-            || keyTranslationMatchesNamespaces(category, context.config().namespaces());
+        // A direct binding prefix takes precedence over a shared category.
+        for (String owner : namespaces) {
+            if (hasOwnerPrefix(name, owner)) return owner;
+        }
+        for (String key : new String[] {name, category}) {
+            for (String owner : namespaces) {
+                if (keyTranslationMatchesNamespaces(key, java.util.Collections.singleton(owner))) return owner;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasOwnerPrefix(String name, String owner) {
+        return name.startsWith(owner + ".") || name.startsWith("key." + owner + ".");
+    }
+
+    static String mappingId(String name, String owner) {
+        if (owner == null || hasOwnerPrefix(name, owner)) return name;
+        return owner + "." + name;
+    }
+
+    private static java.util.Set<KeyMapping> vanillaKeyMappings(Object options) {
+        java.util.Set<KeyMapping> mappings = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (java.lang.reflect.Field field : options.getClass().getFields()) {
+            if (!KeyMapping.class.isAssignableFrom(field.getType())) continue;
+            try {
+                Object value = field.get(options);
+                if (value instanceof KeyMapping) mappings.add((KeyMapping) value);
+            } catch (IllegalAccessException ignored) {
+                // Non-public loader fields cannot establish vanilla ownership.
+            }
+        }
+        return mappings;
     }
 
     private static String firstTranslationKey(ExportContext context, ResourceLocation id) {
