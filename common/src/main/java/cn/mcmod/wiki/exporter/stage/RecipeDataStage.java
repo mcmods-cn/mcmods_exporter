@@ -110,6 +110,7 @@ public final class RecipeDataStage extends OnceStage {
         JsonObject parameters = RecipeParameterExtractor.extract(recipe);
         json.addProperty("parameter_count", parameters.size());
         json.add("parameters", parameters);
+        RecipeLayoutNormalizer.finishBaseRecipe(json);
         return json;
     }
 

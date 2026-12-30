@@ -10,14 +10,14 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "source_mod_id", "source_mod_version", "source_mod_id_source", "type", "ingredients", "result"],
+        "required": ["id", "source_mod_id", "source_mod_version", "source_mod_id_source", "type", "serializer", "layout_kind", "ordered", "layout_classification_source", "ingredients", "result"],
         "properties": {
           "id": { "type": "string" },
           "source_mod_id": { "type": "string" },
           "source_mod_version": { "type": "string" },
           "source_mod_id_source": { "const": "recipe_id_namespace" },
           "type": { "type": "string" },
-          "serializer": { "type": "string" },
+          "serializer": { "type": "string", "pattern": "\\S" },
           "layout_kind": { "enum": ["shaped", "shapeless", "not_applicable", "unknown"] },
           "ordered": { "type": ["boolean", "null"] },
           "layout_classification_source": { "enum": ["recipe_class", "serializer", "recipe_type", "unavailable"] },
@@ -36,6 +36,14 @@
           },
           "result": { "$ref": "#/$defs/stack" }
         },
+        "allOf": [
+          { "if": { "properties": { "layout_kind": { "const": "shaped" } } },
+            "then": { "required": ["width", "height"], "properties": { "ordered": { "const": true } } } },
+          { "if": { "properties": { "layout_kind": { "const": "shapeless" } } },
+            "then": { "properties": { "ordered": { "const": false } } } },
+          { "if": { "properties": { "layout_kind": { "enum": ["unknown", "not_applicable"] } } },
+            "then": { "properties": { "ordered": { "type": "null" } } } }
+        ],
         "additionalProperties": true
       }
     }

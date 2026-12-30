@@ -99,7 +99,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["recipe_type_id", "recipe_id", "recipe_id_source", "recipe_id_canonical", "source_mod_id", "source_mod_version", "source_mod_id_source", "origin_kind", "recipe_key", "template_collection", "recipe_collection", "layout_available", "background_available"],
+        "required": ["recipe_type_id", "recipe_id", "recipe_id_source", "recipe_id_canonical", "source_mod_id", "source_mod_version", "source_mod_id_source", "origin_kind", "recipe_key", "template_collection", "recipe_collection", "layout_available", "background_available", "layout_kind", "ordered", "layout_classification_source"],
         "properties": {
           "recipe_type_id": {"type": "string"},
           "recipe_id": {"type": "string"},

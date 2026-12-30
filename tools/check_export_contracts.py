@@ -347,11 +347,19 @@ def main():
         stack = {"item": "example:tool", "count": 1, "components": '{"minecraft:damage":7}'}
         recipe = {"id": "example:tool", "source_mod_id": "example", "source_mod_version": "1",
                   "source_mod_id_source": "recipe_id_namespace", "type": "example:press",
+                  "serializer": "example:press", "layout_classification_source": "recipe_type",
                   "ingredients": [{"alternatives": [stack], "alternative_count": 1}],
                   "result": stack, "layout_kind": "unknown", "ordered": None}
         sample = {"schema_version": "mcmods-recipes/v2", "count": 1, "recipes": [recipe]}
         validator = Draft202012Validator(load(ROOT / "schema/recipes.schema.json"))
         validator.validate(sample)
+        for field in ("serializer", "layout_classification_source", "layout_kind", "ordered"):
+            value = recipe.pop(field)
+            require(not validator.is_valid(sample), "Missing base recipe field accepted: " + field)
+            recipe[field] = value
+        recipe.update(layout_kind="shaped", ordered=True)
+        require(not validator.is_valid(sample), "Shaped recipe with no grid accepted")
+        recipe.update(layout_kind="unknown", ordered=None)
         stack["components"] = False
         require(not validator.is_valid(sample), "Invalid component patch type accepted")
         for kind, expected in (("shaped", True), ("shapeless", False), ("unknown", None), ("not_applicable", None)):

@@ -169,3 +169,4 @@ Mekanism 10.7 使用统一的 `mekanism.api.chemical.ChemicalStack`。为兼容 
 - 配方索引中的 `layout_sample_count` 统计 `layout_available=true` 的摘要。只采样模板的展示数另见 `filter_summary.template_only_recipe_presentations`。每类的 `exported_recipe_count` 统计已发布摘要，v2 绑定集合的 `count` 统计可用布局。
 - 超出画布的槽位保留候选项，标记为无可用坐标。物品绑定以堆叠数量为准。其他绑定的数量超过 9,007,199,254,740,991 时，导出器将原值保存在可选字段 `amount_exact` 的十进制字符串中，省略 `amount`。网站将此类数量视为未知。
 - 服务器运行时独有的战利品表由游戏编解码器提供定义。集成服务器的进度图标使用服务器注册表编码。模型的编辑器字段 `texture_size` 不参与网站渲染，导出时会移除。
+- 基础配方的 `serializer` 保留实际注册 ID。未注册的序列化器使用导出器占位符 `mcmods_exporter:unregistered` 并标记 `serializer_source=unregistered`。 无法取得有效网格尺寸的有序基础配方降级为 `layout_kind=unknown` 和 `ordered=null`。
