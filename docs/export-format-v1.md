@@ -168,3 +168,4 @@ Mekanism 1.20.1 的四套 ChemicalStack 全部保留，但必须分开入库：`
 - `worldgen/data_files.json` 的 `files` 和 `count` 只统计所选命名空间。引用的外部文件保留在原 ZIP 路径，其索引放在可选的 `external_files` 数组。解析嵌套战利品时仍可使用这些定义。清单中的 `loot_tables` 统计实际发布的表条目。
 - 配方索引中的 `layout_sample_count` 统计 `layout_available=true` 的摘要。只采样模板的展示数另见 `filter_summary.template_only_recipe_presentations`。每类的 `exported_recipe_count` 统计已发布摘要，v2 绑定集合的 `count` 统计可用布局。
 - 超出画布的槽位保留候选项，标记为无可用坐标。物品绑定以堆叠数量为准。其他绑定的数量超过 9,007,199,254,740,991 时，导出器将原值保存在可选字段 `amount_exact` 的十进制字符串中，省略 `amount`。网站将此类数量视为未知。
+- 1.12.2 没有配方序列化器注册表。基础配方的 `serializer` 使用导出适配器 ID `mcmods_exporter:legacy_crafting` 或 `mcmods_exporter:legacy_smelting`，并标记 `serializer_source=legacy_adapter`。启用 JEI 模块但没有 GUI 阶段时，输出零行 v7 索引，不生成虚构的布局。 无法取得有效网格尺寸的有序基础配方降级为 `layout_kind=unknown` 和 `ordered=null`。

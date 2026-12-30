@@ -68,6 +68,7 @@ def check_zip(path, schemas):
         mapping = {
             "compatibility/capabilities.json": "capabilities",
             "recipes/recipes.json": "recipes",
+            "recipes/jei/categories.json": "jei-categories",
             "tags/tags.json": "tags",
             "advancements/advancements.json": "advancements",
             "resources/index.json": "resources",
@@ -91,6 +92,11 @@ def check_zip(path, schemas):
             schemas[schema].validate(read(name))
         for file in read("resources/index.json")["files"] + read("worldgen/data_files.json")["files"]:
             require(archive.getinfo(file["path"]).file_size == file["size_bytes"], "Wrong indexed resource size")
+        index = read("recipes/jei/categories.json")
+        require(not index["categories"] and not index["recipes"], "Offline probe has no viewer")
+        for recipe in read("recipes/recipes.json")["recipes"]:
+            require(recipe["serializer"] == "mcmods_exporter:legacy_" + recipe["type"].split(":")[1],
+                    "Missing classic recipe adapter")
         for group in ("items", "blocks"):
             data = read(f"registries/{group}.json")
             keys = {entry["id"] for entry in data["entries"]}

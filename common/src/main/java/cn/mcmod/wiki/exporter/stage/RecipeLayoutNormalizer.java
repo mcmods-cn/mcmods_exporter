@@ -19,6 +19,22 @@ final class RecipeLayoutNormalizer {
     private RecipeLayoutNormalizer() {
     }
 
+    static void finishBaseRecipe(JsonObject row) {
+        // 1.12 has no RecipeSerializer registry. Identify our two conversion paths.
+        String type = row.get("type").getAsString();
+        row.addProperty("serializer", "minecraft:smelting".equals(type)
+            ? "mcmods_exporter:legacy_smelting" : "mcmods_exporter:legacy_crafting");
+        row.addProperty("serializer_source", "legacy_adapter");
+        // A serializer ID alone cannot tell the importer the grid dimensions.
+        if ("shaped".equals(row.get("layout_kind").getAsString())
+            && (!row.has("width") || !row.has("height")
+                || row.get("width").getAsInt() <= 0 || row.get("height").getAsInt() <= 0)) {
+            row.remove("width");
+            row.remove("height");
+            write(row, new NormalizedLayout("unknown", null, "unavailable"));
+        }
+    }
+
     static void write(JsonObject target, Object recipeLike) {
         if (!(recipeLike instanceof IRecipe)) {
             write(target, new NormalizedLayout("unknown", null, "unavailable"));
