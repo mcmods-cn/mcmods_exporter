@@ -4,7 +4,7 @@
 
 ## 安装与导出
 
-使用 **Java 17、Minecraft 1.20.1**，安装对应加载器的发布 JAR、Architectury API、JEI，Fabric 另需 Fabric API。验证使用 Fabric Loader 0.16.14、Fabric API 0.92.9+1.20.1 或 Forge 47.4.21，以及 Architectury 9.2.14、JEI 15.20.0.133。[构建版本](gradle.properties)
+使用 **Java 17、Minecraft 1.19.2**，安装对应加载器的发布 JAR、Architectury API、JEI，Fabric 另需 Fabric API。构建使用 Fabric Loader 0.16.14、Fabric API 0.77.0+1.19.2 或 Forge 43.4.20，以及 Architectury 6.5.90、JEI 11.6.0.1024。[构建版本](gradle.properties)
 
 进入世界，等到配方、标签和 JEI 可用后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
 
@@ -20,7 +20,7 @@ python tools/check_export_contracts.py
 
 Windows PowerShell 用 `.\gradlew.bat` 执行相同的 Gradle 参数。安装 `fabric/build/libs/` 或 `forge/build/libs/` 中与加载器匹配的发布 JAR。协议校验使用 Python 3.12，默认读取合成样例。核验真实输出时保留原 ZIP 和 SHA-256，向 `--export-root` 提供解包目录。[验证命令与历史样例](docs/contract-validation.md) · [GitHub Actions](https://github.com/mcmods-cn/mcmods_exporter/actions/workflows/contracts.yml)
 
-下载与目标提交对应的 `mcmods-exporter-<commit>` 工作流产物，解包后运行 `sha256sum -c SHA256SUMS`。提交 `e751c8b` 的 Fabric 和 Forge 发行 JAR 均通过 JDK 17 构建并由标准加载器识别。进入世界导出仍需有效的 Minecraft 会话。隔离网站已使用 Fabric 开发客户端生成的同一原包完成续传、导入、独立审核和匿名展示。[已验证的发行构建](https://github.com/mcmods-cn/mcmods_exporter/actions/runs/45390514931) · [两个发行 JAR 的哈希与联调范围](https://github.com/mcmods-cn/mcmods-cn-backend/blob/main/docs/governance.md#发行文件逐文件记录与复验) · [此前验证的源码与样本](docs/contract-validation.md#validated-source-and-artifacts)
+下载与目标提交对应的 `mcmods-exporter-<commit>` 工作流产物，解包后运行 `sha256sum -c SHA256SUMS`。1.20.1 历史提交 `e751c8b` 的 Fabric 和 Forge 发行 JAR 均通过 JDK 17 构建并由标准加载器识别。进入世界导出仍需有效的 Minecraft 会话。隔离网站已使用 Fabric 开发客户端生成的同一原包完成续传、导入、独立审核和匿名展示。[已验证的发行构建](https://github.com/mcmods-cn/mcmods_exporter/actions/runs/45390514931) · [两个发行 JAR 的哈希与联调范围](https://github.com/mcmods-cn/mcmods-cn-backend/blob/main/docs/governance.md#发行文件逐文件记录与复验) · [此前验证的源码与样本](docs/contract-validation.md#validated-source-and-artifacts)
 
 从源码启动客户端时，需要将对应加载器的 JEI 完整实现加入开发运行环境。先使用独立单人世界和目标模组生成 ZIP，再以同一文件核验后端解码与网站导入。[开发客户端、诊断与回滚](docs/contract-validation.md#producing-a-package-from-a-checkout)
 

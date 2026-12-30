@@ -5,7 +5,8 @@ import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.NonNullList;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.item.CreativeModeTab;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -41,23 +43,25 @@ public final class ContentAssociationStage extends OnceStage {
         exportMenuTypes(context);
     }
 
-    private static void exportCreativeTabs(ExportContext context) throws Exception {
-        JsonArray tabs = new JsonArray();
-        BuiltInRegistries.CREATIVE_MODE_TAB.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
-            .forEach(entry -> {
-                ResourceLocation id = entry.getKey().location();
-                CreativeModeTab tab = entry.getValue();
+    static void exportCreativeTabs(ExportContext context) throws Exception {
+        List<JsonObject> entries = new ArrayList<>();
+        for (CreativeModeTab tab : CreativeModeTab.TABS) {
+            if (tab == null) continue;
+            try {
+                ResourceLocation id = tabId(tab.getRecipeFolderName(), tab.getId());
+                NonNullList<ItemStack> contents = NonNullList.create();
+                // The 1.19.2 saved hotbar is personal client state. Its fillItemList always throws.
+                if (tab != CreativeModeTab.TAB_HOTBAR) tab.fillItemList(contents);
                 boolean selectedTab = context.matches(id);
                 List<ItemStack> visibleItems = new ArrayList<>();
-                for (ItemStack stack : tab.getDisplayItems()) {
-                    ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                for (ItemStack stack : contents) {
+                    ResourceLocation itemId = Registry.ITEM.getKey(stack.getItem());
                     if (itemId != null && (selectedTab || context.matches(itemId))) {
                         visibleItems.add(stack);
                     }
                 }
                 if (!selectedTab && visibleItems.isEmpty()) {
-                    return;
+                    continue;
                 }
                 JsonObject json = baseId(id);
                 json.addProperty("selected_namespace", selectedTab);
@@ -67,17 +71,35 @@ public final class ContentAssociationStage extends OnceStage {
                 JsonArray items = stableStacks(visibleItems);
                 json.addProperty("item_count", items.size());
                 json.add("items", items);
-                tabs.add(json);
-            });
+                entries.add(json);
+            } catch (Throwable failure) {
+                context.report().error(ID, "creative_tab", failure);
+            }
+        }
+        JsonArray tabs = new JsonArray();
+        entries.stream().sorted(Comparator.comparing(entry -> entry.get("id").getAsString())).forEach(tabs::add);
         JsonObject root = registryRoot("creative_tabs", tabs);
         root.addProperty("membership_scope", "display_items");
         context.writeJson("registries/creative_tabs.json", root);
         context.report().addCount(ID, "creative_tabs", tabs.size());
     }
 
+    // Before creative tabs had a registry, the label was also the recipe folder.
+    // Fabric uses namespace.path labels and Forge permits namespaced labels.
+    static ResourceLocation tabId(String label, int index) {
+        String id = label.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_:/.-]", "_");
+        int dot = id.indexOf('.');
+        if (!id.contains(":") && dot > 0) {
+            id = id.substring(0, dot) + ":" + id.substring(dot + 1);
+        }
+        ResourceLocation parsed = ResourceLocation.tryParse(id);
+        return parsed == null || parsed.getPath().isBlank()
+            ? new ResourceLocation("mcmods_exporter", "tab_" + index) : parsed;
+    }
+
     private static void exportBlockEntitiesAndMachines(ExportContext context) throws Exception {
         Map<BlockEntityType<?>, MachineEntry> associations = new LinkedHashMap<>();
-        BuiltInRegistries.BLOCK.entrySet().stream()
+        Registry.BLOCK.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> {
                 Block block = entry.getValue();
@@ -105,7 +127,7 @@ public final class ContentAssociationStage extends OnceStage {
 
         JsonArray types = new JsonArray();
         JsonArray machines = new JsonArray();
-        BuiltInRegistries.BLOCK_ENTITY_TYPE.entrySet().stream()
+        Registry.BLOCK_ENTITY_TYPE.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> {
                 ResourceLocation typeId = entry.getKey().location();
@@ -135,11 +157,11 @@ public final class ContentAssociationStage extends OnceStage {
                         continue;
                     }
                     JsonObject blockJson = baseId(block.id);
-                    Block registeredBlock = BuiltInRegistries.BLOCK.get(block.id);
+                    Block registeredBlock = Registry.BLOCK.get(block.id);
                     if (registeredBlock != null) {
                         blockJson.add("names", context.names(registeredBlock.getDescriptionId()));
                         if (registeredBlock.asItem() != Items.AIR) {
-                            blockJson.addProperty("item", BuiltInRegistries.ITEM.getKey(registeredBlock.asItem()).toString());
+                            blockJson.addProperty("item", Registry.ITEM.getKey(registeredBlock.asItem()).toString());
                         }
                     }
                     blockJson.addProperty("menu_provider", block.menuProvider);
@@ -167,7 +189,7 @@ public final class ContentAssociationStage extends OnceStage {
 
     private static void exportMenuTypes(ExportContext context) throws Exception {
         JsonArray menus = new JsonArray();
-        BuiltInRegistries.MENU.entrySet().stream()
+        Registry.MENU.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .filter(entry -> context.matches(entry.getKey().location()))
             .forEach(entry -> menus.add(baseId(entry.getKey().location())));

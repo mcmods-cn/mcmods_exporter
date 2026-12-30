@@ -7,6 +7,12 @@ architectury {
     forge()
 }
 
+loom {
+    forge {
+        mixinConfig "mcmods_exporter.mixins.json"
+    }
+}
+
 configurations {
     common
     shadowBundle
@@ -31,6 +37,7 @@ processResources {
 }
 
 shadowJar {
+    manifest.attributes("MixinConfigs": "mcmods_exporter.mixins.json")
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = "dev-shadow"
 }

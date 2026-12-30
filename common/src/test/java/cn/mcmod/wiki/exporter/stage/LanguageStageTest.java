@@ -8,7 +8,7 @@ import cn.mcmod.wiki.exporter.task.StageResult;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
-import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.FolderPackResources;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.Resource;
 import org.junit.jupiter.api.Test;
@@ -38,7 +38,7 @@ class LanguageStageTest {
 
         var scans = new AtomicInteger();
         try (var resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(
-            new PathPackResources("base", base, false), new PathPackResources("top", top, false)
+            new FolderPackResources(base.toFile()), new FolderPackResources(top.toFile())
         )) {
             @Override
             public Map<ResourceLocation, List<Resource>> listResourceStacks(String path, Predicate<ResourceLocation> filter) {

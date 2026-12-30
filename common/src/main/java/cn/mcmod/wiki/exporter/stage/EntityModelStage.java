@@ -12,7 +12,7 @@ import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -35,7 +35,7 @@ public final class EntityModelStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        BuiltInRegistries.ENTITY_TYPE.entrySet().stream()
+        Registry.ENTITY_TYPE.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> entries.add(new Entry(entry.getKey().location(), entry.getValue())));

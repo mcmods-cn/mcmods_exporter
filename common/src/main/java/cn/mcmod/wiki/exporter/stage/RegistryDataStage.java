@@ -14,7 +14,6 @@ import dev.architectury.platform.Mod;
 import dev.architectury.platform.Platform;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -77,17 +76,17 @@ public final class RegistryDataStage implements ExportStage {
     public void start(ExportContext context) {
         // All access to game objects stays on the client thread. Reuse the full item
         // order for spawn eggs and breeding items even in a namespace-limited export.
-        var items = sortedEntries(BuiltInRegistries.ITEM);
+        var items = sortedEntries(Registry.ITEM);
         registries.add(registryDump(context, "items", () -> items, (id, item) -> itemJson(context, id, item)));
-        registries.add(registryDump(context, "blocks", () -> sortedEntries(BuiltInRegistries.BLOCK),
+        registries.add(registryDump(context, "blocks", () -> sortedEntries(Registry.BLOCK),
             (id, block) -> blockJson(context, id, block)));
         registries.add(new RegistryDump<>("entity_types", () -> entityEntries(context, items),
             entity -> entityJson(context, entity.id(), entity.type(), entity.spawnEggs(), items)));
-        registries.add(registryDump(context, "mob_effects", () -> sortedEntries(BuiltInRegistries.MOB_EFFECT),
+        registries.add(registryDump(context, "mob_effects", () -> sortedEntries(Registry.MOB_EFFECT),
             (id, effect) -> effectJson(context, id, effect)));
-        registries.add(registryDump(context, "enchantments", () -> sortedEntries(BuiltInRegistries.ENCHANTMENT),
+        registries.add(registryDump(context, "enchantments", () -> sortedEntries(Registry.ENCHANTMENT),
             (id, enchantment) -> enchantmentJson(context, id, enchantment)));
-        registries.add(registryDump(context, "fluids", () -> sortedEntries(BuiltInRegistries.FLUID),
+        registries.add(registryDump(context, "fluids", () -> sortedEntries(Registry.FLUID),
             (id, fluid) -> fluidJson(context, id, fluid)));
         registries.add(new RegistryDump<>(KEY_MAPPINGS,
             () -> List.of(context.minecraft().options.keyMappings).stream()
@@ -158,7 +157,7 @@ public final class RegistryDataStage implements ExportStage {
             json.addProperty("default_nbt_snbt", stack.getTag().toString());
         }
         Block block = Block.byItem(item);
-        ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(block);
+        ResourceLocation blockId = Registry.BLOCK.getKey(block);
         if (blockId != null && block != net.minecraft.world.level.block.Blocks.AIR) {
             json.addProperty("block", blockId.toString());
         }
@@ -179,7 +178,7 @@ public final class RegistryDataStage implements ExportStage {
         }
         Item item = block.asItem();
         if (item != Items.AIR) {
-            json.addProperty("item", BuiltInRegistries.ITEM.getKey(item).toString());
+            json.addProperty("item", Registry.ITEM.getKey(item).toString());
         }
         JsonObject properties = new JsonObject();
         JsonObject defaultState = new JsonObject();
@@ -226,11 +225,11 @@ public final class RegistryDataStage implements ExportStage {
         json.addProperty("beneficial", effect.isBeneficial());
         JsonArray modifiers = new JsonArray();
         effect.getAttributeModifiers().entrySet().stream()
-            .sorted(Comparator.comparing(attributeEntry -> String.valueOf(BuiltInRegistries.ATTRIBUTE.getKey(attributeEntry.getKey()))))
+            .sorted(Comparator.comparing(attributeEntry -> String.valueOf(Registry.ATTRIBUTE.getKey(attributeEntry.getKey()))))
             .forEach(attributeEntry -> {
                 AttributeModifier modifier = attributeEntry.getValue();
                 JsonObject modifierJson = new JsonObject();
-                ResourceLocation attributeId = BuiltInRegistries.ATTRIBUTE.getKey(attributeEntry.getKey());
+                ResourceLocation attributeId = Registry.ATTRIBUTE.getKey(attributeEntry.getKey());
                 modifierJson.addProperty("attribute", attributeId == null ? "unregistered:unknown" : attributeId.toString());
                 modifierJson.addProperty("uuid", modifier.getId().toString());
                 modifierJson.addProperty("operation", modifier.getOperation().name().toLowerCase(Locale.ROOT));
@@ -269,7 +268,7 @@ public final class RegistryDataStage implements ExportStage {
         json.addProperty("source", state.isSource());
         json.addProperty("amount", state.getAmount());
         if (bucket != Items.AIR) {
-            json.addProperty("bucket", BuiltInRegistries.ITEM.getKey(bucket).toString());
+            json.addProperty("bucket", Registry.ITEM.getKey(bucket).toString());
         }
         return json;
     }
@@ -327,7 +326,7 @@ public final class RegistryDataStage implements ExportStage {
 
     private static void addLocalizedTooltips(ExportContext context, JsonObject json, ItemStack stack) {
         try {
-            List<Component> lines = stack.getTooltipLines(context.minecraft().player, TooltipFlag.NORMAL);
+            List<Component> lines = stack.getTooltipLines(context.minecraft().player, TooltipFlag.Default.NORMAL);
             JsonObject localized = new JsonObject();
             for (String language : context.languages()) {
                 JsonArray values = new JsonArray();
@@ -350,7 +349,7 @@ public final class RegistryDataStage implements ExportStage {
                 spawnEggs.computeIfAbsent(egg.getType(null), ignored -> new ArrayList<>()).add(entry.getKey().location());
             }
         }
-        return sortedEntries(BuiltInRegistries.ENTITY_TYPE).stream()
+        return sortedEntries(Registry.ENTITY_TYPE).stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .map(entry -> new EntityEntry(entry.getKey().location(), entry.getValue(),
                 spawnEggs.getOrDefault(entry.getValue(), List.of())))
@@ -405,7 +404,7 @@ public final class RegistryDataStage implements ExportStage {
                 json.addProperty("armor_value", living.getArmorValue());
                 json.addProperty("default_loot_table", living.getLootTable().toString());
                 JsonArray attributes = new JsonArray();
-                BuiltInRegistries.ATTRIBUTE.entrySet().stream()
+                Registry.ATTRIBUTE.entrySet().stream()
                     .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
                     .forEach(entry -> {
                         AttributeInstance instance = living.getAttribute(entry.getValue());

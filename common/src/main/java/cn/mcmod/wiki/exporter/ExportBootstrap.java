@@ -7,7 +7,7 @@ import cn.mcmod.wiki.exporter.task.ExportCoordinator;
 import dev.architectury.platform.Platform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 
 import java.util.Set;
@@ -68,9 +68,9 @@ public final class ExportBootstrap {
 
     public static Set<String> availableNamespaces() {
         TreeSet<String> result = new TreeSet<>(Platform.getModIds());
-        BuiltInRegistries.ITEM.keySet().forEach(id -> result.add(id.getNamespace()));
-        BuiltInRegistries.BLOCK.keySet().forEach(id -> result.add(id.getNamespace()));
-        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> result.add(id.getNamespace()));
+        Registry.ITEM.keySet().forEach(id -> result.add(id.getNamespace()));
+        Registry.BLOCK.keySet().forEach(id -> result.add(id.getNamespace()));
+        Registry.ENTITY_TYPE.keySet().forEach(id -> result.add(id.getNamespace()));
         result.remove(McModsExporter.MOD_ID);
         return result;
     }

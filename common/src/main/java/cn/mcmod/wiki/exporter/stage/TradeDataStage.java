@@ -6,7 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -38,7 +38,7 @@ public final class TradeDataStage extends OnceStage {
         var trades = VillagerTrades.TRADES;
         Entity trader = context.minecraft().level == null ? null : EntityType.VILLAGER.create(context.minecraft().level);
         try {
-            BuiltInRegistries.VILLAGER_PROFESSION.entrySet().stream()
+            Registry.VILLAGER_PROFESSION.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
                 .forEach(entry -> {
                     ResourceLocation professionId = entry.getKey().location();
@@ -137,7 +137,7 @@ public final class TradeDataStage extends OnceStage {
     }
 
     private static boolean targetStack(ExportContext context, ItemStack stack) {
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = Registry.ITEM.getKey(stack.getItem());
         return id != null && context.matches(id);
     }
 

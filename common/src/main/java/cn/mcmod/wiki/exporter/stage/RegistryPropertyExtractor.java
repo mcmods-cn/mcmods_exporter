@@ -4,10 +4,11 @@ import com.google.common.collect.Multimap;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.datafixers.util.Pair;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -20,7 +21,6 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.DiggerItem;
 import net.minecraft.world.item.ElytraItem;
-import net.minecraft.world.item.Equipable;
 import net.minecraft.world.item.FishingRodItem;
 import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.Item;
@@ -84,7 +84,7 @@ final class RegistryPropertyExtractor {
         json.addProperty("use_animation", stack.getUseAnimation().name().toLowerCase(Locale.ROOT));
         json.addProperty("use_duration_ticks", stack.getUseDuration());
         if (item.hasCraftingRemainingItem()) {
-            ResourceLocation remainder = BuiltInRegistries.ITEM.getKey(item.getCraftingRemainingItem());
+            ResourceLocation remainder = Registry.ITEM.getKey(item.getCraftingRemainingItem());
             if (remainder != null) {
                 json.addProperty("crafting_remainder", remainder.toString());
             }
@@ -99,7 +99,7 @@ final class RegistryPropertyExtractor {
         addTool(json, item, types);
         addEnchanting(json, item, stack);
         addAttributes(json, stack);
-        addEquipment(json, item);
+        addEquipment(json, item, stack);
         addFood(json, item);
     }
 
@@ -110,9 +110,9 @@ final class RegistryPropertyExtractor {
         json.addProperty("speed_factor", block.getSpeedFactor());
         json.addProperty("jump_factor", block.getJumpFactor());
         json.addProperty("light_emission", state.getLightEmission());
-        json.addProperty("blocks_motion", state.blocksMotion());
-        json.addProperty("solid", state.isSolid());
-        json.addProperty("liquid", state.liquid());
+        json.addProperty("blocks_motion", state.getMaterial().blocksMotion());
+        json.addProperty("solid", state.getMaterial().isSolid());
+        json.addProperty("liquid", state.getMaterial().isLiquid());
         json.addProperty("randomly_ticking", state.isRandomlyTicking());
         json.addProperty("piston_reaction", state.getPistonPushReaction().name().toLowerCase(Locale.ROOT));
         ResourceLocation lootTable = block.getLootTable();
@@ -218,7 +218,7 @@ final class RegistryPropertyExtractor {
         enchanting.addProperty("enchantment_value", item.getEnchantmentValue());
 
         JsonArray compatible = new JsonArray();
-        BuiltInRegistries.ENCHANTMENT.entrySet().stream()
+        Registry.ENCHANTMENT.entrySet().stream()
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> {
                 try {
@@ -268,17 +268,24 @@ final class RegistryPropertyExtractor {
         }
     }
 
-    private static void addEquipment(JsonObject json, Item item) {
-        if (item instanceof Equipable equipable) {
-            json.addProperty("equipment_slot", equipable.getEquipmentSlot().getName());
+    private static void addEquipment(JsonObject json, Item item, ItemStack stack) {
+        EquipmentSlot slot = LivingEntity.getEquipmentSlotForItem(stack);
+        if (slot.getType() == EquipmentSlot.Type.ARMOR) {
+            json.addProperty("equipment_slot", slot.getName());
         }
         if (!(item instanceof ArmorItem armorItem)) {
             return;
         }
 
         JsonObject armor = new JsonObject();
-        armor.addProperty("type", armorItem.getType().getName());
-        armor.addProperty("slot", armorItem.getEquipmentSlot().getName());
+        armor.addProperty("type", switch (armorItem.getSlot()) {
+            case HEAD -> "helmet";
+            case CHEST -> "chestplate";
+            case LEGS -> "leggings";
+            case FEET -> "boots";
+            default -> armorItem.getSlot().getName();
+        });
+        armor.addProperty("slot", armorItem.getSlot().getName());
         armor.addProperty("material", armorItem.getMaterial().getName());
         armor.addProperty("defense", armorItem.getDefense());
         armor.addProperty("toughness", armorItem.getToughness());
@@ -303,7 +310,7 @@ final class RegistryPropertyExtractor {
         JsonArray effects = new JsonArray();
         for (Pair<MobEffectInstance, Float> pair : properties.getEffects()) {
             MobEffectInstance instance = pair.getFirst();
-            ResourceLocation effectId = BuiltInRegistries.MOB_EFFECT.getKey(instance.getEffect());
+            ResourceLocation effectId = Registry.MOB_EFFECT.getKey(instance.getEffect());
             JsonObject effect = new JsonObject();
             if (effectId != null) {
                 effect.addProperty("effect", effectId.toString());
@@ -381,7 +388,7 @@ final class RegistryPropertyExtractor {
     private static JsonArray ingredientItems(Ingredient ingredient) {
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         for (ItemStack ingredientStack : ingredient.getItems()) {
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(ingredientStack.getItem());
+            ResourceLocation id = Registry.ITEM.getKey(ingredientStack.getItem());
             if (id != null) {
                 ids.add(id.toString());
             }
@@ -401,7 +408,7 @@ final class RegistryPropertyExtractor {
     }
 
     private static String attributeId(Attribute attribute) {
-        ResourceLocation id = BuiltInRegistries.ATTRIBUTE.getKey(attribute);
+        ResourceLocation id = Registry.ATTRIBUTE.getKey(attribute);
         return id == null ? "unregistered:unknown" : id.toString();
     }
 

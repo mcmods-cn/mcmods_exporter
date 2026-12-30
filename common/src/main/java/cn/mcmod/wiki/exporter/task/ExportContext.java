@@ -6,7 +6,7 @@ import cn.mcmod.wiki.exporter.util.JsonFiles;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -131,7 +131,7 @@ public final class ExportContext {
             json.addProperty("empty", true);
             return json;
         }
-        json.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        json.addProperty("item", Registry.ITEM.getKey(stack.getItem()).toString());
         json.addProperty("count", stack.getCount());
         if (stack.hasTag()) {
             json.addProperty("nbt_snbt", stack.getTag().toString());

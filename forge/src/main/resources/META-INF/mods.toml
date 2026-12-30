@@ -1,5 +1,5 @@
 modLoader="javafml"
-loaderVersion="[47,)"
+loaderVersion="[43,)"
 license="MIT"
 
 [[mods]]
@@ -15,27 +15,27 @@ description='''
 [[dependencies.mcmods_exporter]]
 modId="forge"
 mandatory=true
-versionRange="[47,)"
+versionRange="[43,)"
 ordering="NONE"
 side="CLIENT"
 
 [[dependencies.mcmods_exporter]]
 modId="minecraft"
 mandatory=true
-versionRange="[1.20.1,1.20.2)"
+versionRange="[1.19.2,1.19.3)"
 ordering="NONE"
 side="CLIENT"
 
 [[dependencies.mcmods_exporter]]
 modId="architectury"
 mandatory=true
-versionRange="[9.2.14,)"
+versionRange="[6.5.90,)"
 ordering="AFTER"
 side="CLIENT"
 
 [[dependencies.mcmods_exporter]]
 modId="jei"
 mandatory=true
-versionRange="[15.20,)"
+versionRange="[11.6,12)"
 ordering="AFTER"
 side="CLIENT"

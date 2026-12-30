@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.StreamSupport;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -105,7 +106,7 @@ class Sys48WireMatrixContractTest {
             assertNotEquals(split.get(names.get(0).getAsString()).templateId(), split.get(names.get(1).getAsString()).templateId(), pair.toString());
         }
         assertEquals(10, split.get("stick").templateSlots().size());
-        long empty = split.get("stick").bindings().asList().stream()
+        long empty = StreamSupport.stream(split.get("stick").bindings().spliterator(), false)
             .map(JsonElement::getAsJsonObject).filter(x -> !x.get("ingredient_present").getAsBoolean()).count();
         assertEquals(7, empty, "two occupied inputs + one output in a ten-cell layout");
         assertBinding(split.get("nbt_chance_a"), "input_0", "minecraft:stone", 3, "{AuditNBT:1}");
@@ -200,7 +201,9 @@ class Sys48WireMatrixContractTest {
         Class<?> entryClass = Class.forName(JeiRecipeGuiStage.class.getName() + "$Entry");
         Constructor<?> constructor = entryClass.getDeclaredConstructors()[0];constructor.setAccessible(true);
         List<Object> entries = (List<Object>) value(stage, "entries");
-        entries.add(constructor.newInstance(entries.size(), type, category, new Object(), 0,
+        entries.add(constructor.newInstance(entries.size(), type,
+            new JeiRecipeGuiStage.Category(type, category, null, category.getWidth(), category.getHeight()),
+            new Object(), 0,
             new ResourceLocation("geometryfixture", "boundary_" + entries.size()), "declared_wire_contract", true, null));
         Map<String, LinkedHashMap<String, JsonObject>> allTemplates = (Map<String, LinkedHashMap<String, JsonObject>>) value(stage, "templatesByCategory");
         Map<String, JsonArray> allRecipes = (Map<String, JsonArray>) value(stage, "recipesByCategory");
@@ -241,7 +244,7 @@ class Sys48WireMatrixContractTest {
     }
     private static JsonObject read(Path path) throws Exception { return JsonParser.parseString(Files.readString(path)).getAsJsonObject(); }
     private static JsonObject binding(JeiLayoutTemplateJson.Split split, String id) {
-        return split.bindings().asList().stream().map(JsonElement::getAsJsonObject)
+        return StreamSupport.stream(split.bindings().spliterator(), false).map(JsonElement::getAsJsonObject)
             .filter(x -> id.equals(x.get("slot_id").getAsString())).findFirst().orElseThrow();
     }
     private static void assertBinding(JeiLayoutTemplateJson.Split split, String slot, String item, int count, String nbt) {

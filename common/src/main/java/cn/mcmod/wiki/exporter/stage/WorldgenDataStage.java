@@ -12,16 +12,15 @@ import com.google.gson.JsonParser;
 import dev.architectury.platform.Mod;
 import dev.architectury.platform.Platform;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.world.level.storage.loot.LootDataType;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.MobSpawnSettings;
+import net.minecraft.world.level.dimension.LevelStem;
 
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +35,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * Exports the effective server-data resources needed to describe modded worlds.
@@ -109,11 +109,18 @@ public final class WorldgenDataStage implements ExportStage {
         registries = collectRuntimeRegistries(context);
         var server = context.minecraft().getSingleplayerServer();
         if (server != null) {
-            var types = Stream.concat(RegistryDataLoader.WORLDGEN_REGISTRIES.stream(),
-                    RegistryDataLoader.DIMENSION_REGISTRIES.stream())
+            // 1.19.2 publishes dynamic registry keys and their full codecs together.
+            // Forge also registers data-pack registries (including modifiers) here.
+            var types = StreamSupport.stream(RegistryAccess.knownRegistries().spliterator(), false)
                 .filter(type -> isWorldRegistry(type.key().location().toString()))
                 .iterator();
             definitions = new WorldgenRegistryDefinitions(server.registryAccess(), types, NATURAL_GENERATION_RESOLUTION_REGISTRIES);
+            // Level stems live on the world settings, outside RegistryAccess.knownRegistries().
+            Registry<LevelStem> dimensions = server.getWorldData().worldGenSettings().dimensions();
+            definitions.select(context, dimensions, LevelStem.CODEC);
+            Set<ResourceLocation> ids = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
+            dimensions.keySet().stream().filter(context::matches).forEach(ids::add);
+            if (!ids.isEmpty()) registries.put(Registry.LEVEL_STEM_REGISTRY.location().toString(), ids);
         }
     }
 
@@ -175,7 +182,9 @@ public final class WorldgenDataStage implements ExportStage {
         if (context.minecraft().level == null) {
             return result;
         }
-        context.minecraft().level.registryAccess().registries().forEach(entry -> {
+        var server = context.minecraft().getSingleplayerServer();
+        var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
+        access.registries().forEach(entry -> {
             String registryId = entry.key().location().toString();
             if (!isWorldRegistry(registryId)) {
                 return;
@@ -586,7 +595,7 @@ public final class WorldgenDataStage implements ExportStage {
         JsonArray biomes = new JsonArray();
         int spawnCount = 0;
         if (context.minecraft().level != null) {
-            Registry<Biome> registry = context.minecraft().level.registryAccess().registryOrThrow(Registries.BIOME);
+            Registry<Biome> registry = context.minecraft().level.registryAccess().registryOrThrow(Registry.BIOME_REGISTRY);
             for (Map.Entry<net.minecraft.resources.ResourceKey<Biome>, Biome> registryEntry : registry.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
                 .toList()) {
@@ -1805,9 +1814,10 @@ public final class WorldgenDataStage implements ExportStage {
                 .filter(file -> file.kind().equals("loot_table"))
                 .map(DataFile::objectId)
                 .forEach(includedTables::add);
-            runtimeTables = filteredLootKeys(context, LootDataType.TABLE, includedTables);
-            runtimePredicates = filteredLootKeys(context, LootDataType.PREDICATE, Set.of());
-            runtimeItemModifiers = filteredLootKeys(context, LootDataType.MODIFIER, Set.of());
+            var server = context.minecraft().getSingleplayerServer();
+            runtimeTables = filteredLootKeys(context, server.getLootTables().getIds(), includedTables);
+            runtimePredicates = filteredLootKeys(context, server.getPredicateManager().getKeys(), Set.of());
+            runtimeItemModifiers = filteredLootKeys(context, server.getItemModifierManager().getKeys(), Set.of());
         }
 
         JsonArray data = new JsonArray();
@@ -1892,11 +1902,11 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static Set<ResourceLocation> filteredLootKeys(
         ExportContext context,
-        LootDataType<?> type,
+        Set<ResourceLocation> keys,
         Set<ResourceLocation> additionallyIncluded
     ) {
         TreeSet<ResourceLocation> result = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
-        context.minecraft().getSingleplayerServer().getLootData().getKeys(type).stream()
+        keys.stream()
             .filter(id -> context.matches(id) || additionallyIncluded.contains(id))
             .forEach(result::add);
         return result;

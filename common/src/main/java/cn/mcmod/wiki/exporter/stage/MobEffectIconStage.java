@@ -5,8 +5,10 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.client.gui.GuiComponent;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
 
@@ -28,7 +30,7 @@ public final class MobEffectIconStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        BuiltInRegistries.MOB_EFFECT.entrySet().stream()
+        Registry.MOB_EFFECT.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> entries.add(new Entry(entry.getKey().location(), entry.getValue())));
@@ -49,7 +51,10 @@ public final class MobEffectIconStage implements ExportStage {
                     LOGICAL_ICON_SIZE,
                     LOGICAL_ICON_SIZE,
                     ExportPaths.idFile(context.root(), "icons/mob_effects", size, entry.id(), ".png"),
-                    graphics -> graphics.blit(0, 0, 0, LOGICAL_ICON_SIZE, LOGICAL_ICON_SIZE, sprite)
+                    pose -> {
+                        RenderSystem.setShaderTexture(0, sprite.atlas().location());
+                        GuiComponent.blit(pose, 0, 0, 0, LOGICAL_ICON_SIZE, LOGICAL_ICON_SIZE, sprite);
+                    }
                 );
                 context.report().addCount(ID, "images", 1);
             }

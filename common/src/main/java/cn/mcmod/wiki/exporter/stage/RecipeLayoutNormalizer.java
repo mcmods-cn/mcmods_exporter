@@ -2,7 +2,7 @@ package cn.mcmod.wiki.exporter.stage;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
@@ -23,13 +23,21 @@ final class RecipeLayoutNormalizer {
             return;
         }
 
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-        ResourceLocation serializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
+        ResourceLocation type = Registry.RECIPE_TYPE.getKey(recipe.getType());
+        ResourceLocation serializer = Registry.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
         write(target, classify(
             recipe,
             type == null ? null : type.toString(),
             serializer == null ? null : serializer.toString()
         ));
+    }
+
+    static void applyJeiShapeless(JsonObject target) {
+        // An explicit declaration by the JEI recipe type can resolve an otherwise
+        // unknown layout. Keep authoritative vanilla and machine classifications.
+        if ("unknown".equals(target.get("layout_kind").getAsString())) {
+            write(target, new NormalizedLayout("shapeless", false, "recipe_type"));
+        }
     }
 
     static NormalizedLayout classify(Recipe<?> recipe, String recipeTypeId, String serializerId) {

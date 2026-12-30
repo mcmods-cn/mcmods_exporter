@@ -4,7 +4,7 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.OnceStage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
@@ -69,8 +69,8 @@ public final class RecipeDataStage extends OnceStage {
         JsonObject json = new JsonObject();
         json.addProperty("id", recipe.getId().toString());
         RecipeSourceMetadata.add(json, recipe.getId(), "recipe_id_namespace");
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
-        ResourceLocation serializer = BuiltInRegistries.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
+        ResourceLocation type = Registry.RECIPE_TYPE.getKey(recipe.getType());
+        ResourceLocation serializer = Registry.RECIPE_SERIALIZER.getKey(recipe.getSerializer());
         json.addProperty("type", type == null ? recipe.getType().toString() : type.toString());
         if (serializer != null) {
             json.addProperty("serializer", serializer.toString());
@@ -92,7 +92,7 @@ public final class RecipeDataStage extends OnceStage {
             ingredients.add(ingredientJson);
         }
         json.add("ingredients", ingredients);
-        json.add("result", ExportContext.stackJson(recipe.getResultItem(context.minecraft().level.registryAccess())));
+        json.add("result", ExportContext.stackJson(recipe.getResultItem()));
 
         if (recipe instanceof ShapedRecipe shaped) {
             json.addProperty("width", shaped.getWidth());
@@ -109,7 +109,7 @@ public final class RecipeDataStage extends OnceStage {
     }
 
     private static String recipeTypeId(Recipe<?> recipe) {
-        ResourceLocation type = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
+        ResourceLocation type = Registry.RECIPE_TYPE.getKey(recipe.getType());
         return type == null ? recipe.getType().toString() : type.toString();
     }
 }

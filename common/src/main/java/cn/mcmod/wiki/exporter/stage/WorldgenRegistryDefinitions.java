@@ -2,10 +2,10 @@ package cn.mcmod.wiki.exporter.stage;
 
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import com.google.gson.JsonElement;
+import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 
@@ -24,12 +24,12 @@ final class WorldgenRegistryDefinitions {
 
     private final RegistryAccess access;
     private final RegistryOps<JsonElement> ops;
-    private final Iterator<RegistryDataLoader.RegistryData<?>> types;
+    private final Iterator<RegistryAccess.RegistryData<?>> types;
     private final Set<String> dependencyTypes;
     private Iterator<ResourceLocation> keys = Collections.emptyIterator();
     private Consumer<ResourceLocation> encode;
 
-    WorldgenRegistryDefinitions(RegistryAccess access, Iterator<RegistryDataLoader.RegistryData<?>> types, Set<String> dependencyTypes) {
+    WorldgenRegistryDefinitions(RegistryAccess access, Iterator<RegistryAccess.RegistryData<?>> types, Set<String> dependencyTypes) {
         this.access = access;
         this.ops = RegistryOps.create(JsonOps.INSTANCE, access);
         this.types = types;
@@ -48,12 +48,13 @@ final class WorldgenRegistryDefinitions {
         return false;
     }
 
-    private <T> void select(ExportContext context, RegistryDataLoader.RegistryData<T> type) {
+    private <T> void select(ExportContext context, RegistryAccess.RegistryData<T> type) {
         Registry<T> registry = access.registry(type.key()).orElse(null);
-        if (registry == null) {
-            return;
-        }
-        String registryId = type.key().location().toString();
+        if (registry != null) select(context, registry, type.codec());
+    }
+
+    <T> void select(ExportContext context, Registry<T> registry, Codec<T> codec) {
+        String registryId = registry.key().location().toString();
         boolean resolveDependencies = dependencyTypes.contains(registryId);
         keys = registry.keySet().iterator();
         encode = id -> {
@@ -67,7 +68,7 @@ final class WorldgenRegistryDefinitions {
             }
             String subject = "runtime_definition:" + registryId + "/" + id;
             try {
-                var result = type.elementCodec().encodeStart(ops, value);
+                var result = codec.encodeStart(ops, value);
                 // DataResult may contain usable partial JSON. Keep the producer's
                 // existing resultOrPartial behavior and record only missing values.
                 var json = result.resultOrPartial(ignored -> {});

@@ -1,5 +1,9 @@
 package cn.mcmod.wiki.exporter.render;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Vector4f;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.network.chat.Style;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -12,10 +16,45 @@ import java.nio.file.Path;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OffscreenRendererTest {
+    @Test
+    void projectionMapsLogicalTopLeftToGlTopLeftIndependentlyOfDisplayScale() {
+        var projection = OffscreenRenderer.guiProjection(128, 64);
+        var origin = new Vector4f(0, 0, -11000, 1);
+        var end = new Vector4f(128, 64, -11000, 1);
+        origin.transform(projection);
+        end.transform(projection);
+        assertEquals(-1, origin.x());
+        assertEquals(1, origin.y());
+        assertEquals(1, end.x());
+        assertEquals(-1, end.y());
+    }
+
+    @Test
+    void capturesTransformedLabelsOnlyInsideJeiAndRestoresScopeAfterFailure() {
+        PoseStack pose = new PoseStack();
+        pose.translate(4, 8, 0);
+        pose.scale(2, 2, 1);
+        var matrix = pose.last().pose();
+        assertFalse(JeiRenderScope.capture("75%", 5, 12, matrix));
+        assertThrows(IllegalStateException.class, () -> {
+            try (var scope = new JeiRenderScope()) {
+                assertTrue(JeiRenderScope.capture("75%", 5, 12, matrix));
+                assertTrue(JeiRenderScope.capture(FormattedCharSequence.forward("20%", Style.EMPTY), 0, 0, matrix));
+                assertFalse(JeiRenderScope.capture("Energy: 75 FE", 5, 12, matrix));
+                assertEquals(2, scope.labels().size());
+                assertEquals(14, scope.labels().get(0).x());
+                assertEquals(32, scope.labels().get(0).y());
+                throw new IllegalStateException("category failed");
+            }
+        });
+        assertFalse(JeiRenderScope.active());
+    }
+
     @Test
     void refusesPngWhenTheEncodedImageIsMissingItsEndChunk(@TempDir Path temporary) throws IOException {
         Path image = temporary.resolve("fixture.png");

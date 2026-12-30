@@ -117,7 +117,7 @@ def main():
         expected = (schema["$defs"][definition] if definition else schema)["properties"]["schema_version"]["const"]
 
         def version_matches_source():
-            source = (ROOT / "common/src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text()
+            source = (ROOT / "common/src/main/java/cn/mcmod/wiki/exporter/stage" / source_file).read_text(encoding="utf-8")
             versions = re.findall(r'addProperty\("schema_version",\s*"([^"]+)"\)', source)
             require(expected in versions, f"Schema {expected} has no matching runtime writer; found {versions}")
 
@@ -314,14 +314,14 @@ def main():
 
         def actual_complete_supported_export():
             manifest = export_document(export_root, "manifest.json")
-            require(manifest["minecraft_version"] == "1.20.1", "Sample requires this repository's supported Minecraft version")
+            properties = dict(line.split("=", 1) for line in (ROOT / "gradle.properties").read_text(encoding="utf-8").splitlines() if "=" in line)
+            require(manifest["minecraft_version"] == properties["minecraft_version"].strip(), "Sample requires this repository's supported Minecraft version")
             require(manifest["loader"] in ["fabric", "forge"], "Sample requires a currently supported loader")
             require(manifest["status"] == "complete" and manifest["error_count"] == 0, "Game export is incomplete or contains exporter errors; inspect original game evidence")
             require(manifest["configuration"]["profile"] == "all", "Full contract validation requires the all profile")
             require(not manifest["errors"] and manifest["stages"] and all(stage["status"] == "complete" for stage in manifest["stages"]),
                     "Manifest contains errors or unfinished stages")
-            build_version = next(line.split("=", 1)[1].strip() for line in (ROOT / "gradle.properties").read_text().splitlines() if line.startswith("mod_version="))
-            expected_version = args.expected_exporter_version or build_version
+            expected_version = args.expected_exporter_version or properties["mod_version"].strip()
             require(manifest["exporter_version"] == expected_version, "Manifest exporter version differs from the expected producer version")
 
         record("manifest:actual-game-complete-supported-all-profile", actual_complete_supported_export)

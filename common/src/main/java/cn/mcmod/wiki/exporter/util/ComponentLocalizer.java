@@ -40,7 +40,7 @@ public final class ComponentLocalizer {
         if (contents instanceof TranslatableContents translatable) {
             String template = translations.get(translatable.getKey());
             if (template == null) {
-                template = translatable.getFallback() == null ? translatable.getKey() : translatable.getFallback();
+                template = translatable.getKey();
             }
             return applyArguments(template, translatable.getArgs(), translations);
         }

@@ -11,7 +11,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.PackType;
-import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.FolderPackResources;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.Resource;
 import org.junit.jupiter.api.Test;
@@ -47,7 +47,7 @@ class ResourceStageTest {
         var lookups = new ArrayList<ResourceLocation>();
 
         try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
-            List.of(new PathPackResources("pack", pack, false))) {
+            List.of(new FolderPackResources(pack.toFile()))) {
             @Override
             public Optional<Resource> getResource(ResourceLocation id) {
                 lookups.add(id);
@@ -98,12 +98,12 @@ class ResourceStageTest {
         Path output = destination.staging();
         var stone = new ResourceLocation("minecraft:blockstates/stone.json");
         var torch = new ResourceLocation("minecraft:blockstates/torch.json");
-        var packResources = new PathPackResources("pack", pack, false);
+        var packResources = new FolderPackResources(pack.toFile());
         try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(packResources)) {
             @Override
             public Optional<Resource> getResource(ResourceLocation id) {
                 if (stone.equals(id)) {
-                    return Optional.of(new Resource(packResources, () -> new InputStream() {
+                    return Optional.of(new Resource("pack", () -> new InputStream() {
                         private int remaining = 100;
 
                         @Override

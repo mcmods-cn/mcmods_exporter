@@ -21,7 +21,7 @@ import net.minecraft.client.renderer.blockentity.SpawnerRenderer;
 import net.minecraft.client.renderer.blockentity.TheEndGatewayRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.level.block.Block;
@@ -58,7 +58,7 @@ public final class BlockEntityModelStage implements ExportStage {
         exported = new JsonArray();
         index = 0;
         outputWritten = false;
-        BuiltInRegistries.BLOCK.entrySet().stream()
+        Registry.BLOCK.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .filter(entry -> entry.getValue() instanceof EntityBlock)
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
@@ -312,7 +312,7 @@ public final class BlockEntityModelStage implements ExportStage {
     private static JsonObject baseEntry(Entry entry, BlockEntity blockEntity) {
         JsonObject json = new JsonObject();
         json.addProperty("block_id", entry.id.toString());
-        ResourceLocation typeId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(blockEntity.getType());
+        ResourceLocation typeId = Registry.BLOCK_ENTITY_TYPE.getKey(blockEntity.getType());
         if (typeId != null) {
             json.addProperty("block_entity_type_id", typeId.toString());
         }

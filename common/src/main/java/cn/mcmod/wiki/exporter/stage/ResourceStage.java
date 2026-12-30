@@ -10,7 +10,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
@@ -70,16 +69,16 @@ public final class ResourceStage implements ExportStage {
         var minecraft = context.minecraft();
         var selectedBlocks = prepare(context, minecraft.getResourceManager());
         if (minecraft.level != null) {
-            entities = matchingEntries(context, BuiltInRegistries.ENTITY_TYPE).iterator();
+            entities = matchingEntries(context, Registry.ENTITY_TYPE).iterator();
         }
         blockEntities = selectedBlocks.stream().filter(entry -> entry.getValue() instanceof EntityBlock).iterator();
     }
 
     List<Map.Entry<ResourceKey<Block>, Block>> prepare(ExportContext context, ResourceManager manager) {
         this.manager = manager;
-        var selectedBlocks = matchingEntries(context, BuiltInRegistries.BLOCK);
+        var selectedBlocks = matchingEntries(context, Registry.BLOCK);
         blocks = selectedBlocks.iterator();
-        items = matchingEntries(context, BuiltInRegistries.ITEM).iterator();
+        items = matchingEntries(context, Registry.ITEM).iterator();
         return selectedBlocks;
     }
 

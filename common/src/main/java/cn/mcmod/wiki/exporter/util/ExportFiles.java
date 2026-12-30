@@ -1,6 +1,6 @@
 package cn.mcmod.wiki.exporter.util;
 
-import net.minecraft.server.packs.resources.IoSupplier;
+import net.minecraft.server.packs.resources.Resource.IoSupplier;
 
 import java.io.IOException;
 import java.io.InputStream;

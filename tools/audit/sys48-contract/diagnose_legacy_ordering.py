@@ -24,8 +24,11 @@ def unique(pairs):
 
 
 def fingerprint(value):
+    # Windows lstat and fstat can disagree about ctime. Both expose the creation
+    # time from Python 3.12 on. The content hash and mtime are rechecked as well.
+    stamp = getattr(value, 'st_birthtime_ns', value.st_ctime_ns) if os.name == 'nt' else value.st_ctime_ns
     return (value.st_dev, value.st_ino, value.st_uid, value.st_gid, value.st_mode,
-            value.st_nlink, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+            value.st_nlink, value.st_size, value.st_mtime_ns, stamp)
 
 
 def hash_file(stream):
@@ -40,7 +43,14 @@ def hash_file(stream):
 
 def diagnose(path):
     before = path.lstat();need(stat.S_ISREG(before.st_mode) and before.st_size <= 256 << 20, 'BOUNDED_REGULAR_ZIP_REQUIRED')
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    if os.name == 'nt':
+        # Windows has no O_NOFOLLOW. Reject reparse points, then verify the
+        # opened object's volume and file index before reading any bytes.
+        need(not before.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT, 'BOUNDED_REGULAR_ZIP_REQUIRED')
+        flags = os.O_RDONLY | os.O_BINARY
+    else:
+        flags = os.O_RDONLY | os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
     counts = {name: collections.Counter() for name in ('index_recipe_summaries', 'recipe_collection_bindings')}
     documents = collections.Counter()
     with os.fdopen(descriptor, 'rb') as stream:

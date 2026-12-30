@@ -5,7 +5,7 @@ import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportStage;
 import cn.mcmod.wiki.exporter.task.StageResult;
 import cn.mcmod.wiki.exporter.util.ExportPaths;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -27,7 +27,7 @@ public final class EntityRenderStage implements ExportStage {
 
     @Override
     public void start(ExportContext context) {
-        BuiltInRegistries.ENTITY_TYPE.entrySet().stream()
+        Registry.ENTITY_TYPE.entrySet().stream()
             .filter(entry -> context.matches(entry.getKey().location()))
             .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
             .forEach(entry -> entries.add(new Entry(entry.getKey().location(), entry.getValue())));

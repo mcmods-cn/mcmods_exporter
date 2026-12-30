@@ -7,7 +7,6 @@ import com.google.gson.JsonObject;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 
@@ -26,7 +25,7 @@ public final class TagStage extends OnceStage {
     @Override
     protected void run(ExportContext context) throws Exception {
         Map<String, Registry<?>> registries = new LinkedHashMap<>();
-        BuiltInRegistries.REGISTRY.forEach(registry -> registries.put(registry.key().location().toString(), registry));
+        Registry.REGISTRY.forEach(registry -> registries.put(registry.key().location().toString(), registry));
         if (context.minecraft().level != null) {
             context.minecraft().level.registryAccess().registries()
                 .forEach(entry -> registries.put(entry.key().location().toString(), entry.value()));

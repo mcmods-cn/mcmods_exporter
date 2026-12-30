@@ -7,13 +7,13 @@ import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexSorting;
+import com.mojang.math.Matrix4f;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -22,7 +22,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 public final class OffscreenRenderer {
     private static final long PNG_SIGNATURE = 0x89504e470d0a1a0aL;
@@ -37,14 +36,15 @@ public final class OffscreenRenderer {
     }
 
     public static void renderItem(ItemStack stack, int size, Path output) throws Exception {
-        renderGui(size, size, 16, 16, output, graphics -> graphics.renderFakeItem(stack, 0, 0));
+        renderGui(size, size, 16, 16, output, pose ->
+            Minecraft.getInstance().getItemRenderer().renderAndDecorateFakeItem(stack, 0, 0));
     }
 
     public static void renderEntity(LivingEntity entity, int size, Path output) throws Exception {
         float largestDimension = Math.max(entity.getBbWidth(), entity.getBbHeight());
         int scale = Math.max(1, Math.min(70, Math.round(68.0F / Math.max(0.1F, largestDimension))));
-        renderGui(size, size, 100, 100, output, graphics ->
-            InventoryScreen.renderEntityInInventoryFollowsMouse(graphics, 50, 91, scale, 65.0F, -20.0F, entity)
+        renderGui(size, size, 100, 100, output, pose ->
+            InventoryScreen.renderEntityInInventory(50, 91, scale, 65.0F, -20.0F, entity)
         );
     }
 
@@ -54,119 +54,96 @@ public final class OffscreenRenderer {
         int logicalWidth,
         int logicalHeight,
         Path output,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        renderGuiInternal(
-            pixelWidth,
-            pixelHeight,
-            logicalWidth,
-            logicalHeight,
-            output,
-            graphics -> graphics,
-            renderer
-        );
-    }
-
-    /**
-     * Runs a JEI layout once and records probability labels drawn by the category.
-     * The labels themselves are suppressed so this same path can also produce a
-     * recipe-independent template background.
-     */
-    public static List<ProbabilityText.Draw> captureProbabilityText(
-        int logicalWidth,
-        int logicalHeight,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        return renderGuiInternal(
-            Math.max(1, logicalWidth),
-            Math.max(1, logicalHeight),
-            logicalWidth,
-            logicalHeight,
-            null,
-            graphics -> new ProbabilityCapturingGuiGraphics(
-                Minecraft.getInstance(),
-                Minecraft.getInstance().renderBuffers().bufferSource()
-            ),
-            renderer
-        );
-    }
-
-    public static void renderGuiSuppressingProbabilityText(
-        int pixelWidth,
-        int pixelHeight,
-        int logicalWidth,
-        int logicalHeight,
-        Path output,
-        Consumer<GuiGraphics> renderer
-    ) throws Exception {
-        renderGuiInternal(
-            pixelWidth,
-            pixelHeight,
-            logicalWidth,
-            logicalHeight,
-            output,
-            graphics -> new ProbabilityCapturingGuiGraphics(
-                Minecraft.getInstance(),
-                Minecraft.getInstance().renderBuffers().bufferSource()
-            ),
-            renderer
-        );
-    }
-
-    private static List<ProbabilityText.Draw> renderGuiInternal(
-        int pixelWidth,
-        int pixelHeight,
-        int logicalWidth,
-        int logicalHeight,
-        Path output,
-        Function<GuiGraphics, GuiGraphics> graphicsFactory,
-        Consumer<GuiGraphics> renderer
+        Consumer<PoseStack> renderer
     ) throws Exception {
         RenderSystem.assertOnRenderThread();
         Minecraft minecraft = Minecraft.getInstance();
-        RenderTarget mainTarget = minecraft.getMainRenderTarget();
-        TextureTarget target = new TextureTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
+        renderFrame(minecraft.getMainRenderTarget(), minecraft.renderBuffers().bufferSource()::endBatch,
+            pixelWidth, pixelHeight, logicalWidth, logicalHeight, output, renderer);
+    }
+
+    static void renderFrame(
+        RenderTarget main, Runnable flush, int pixelWidth, int pixelHeight, int logicalWidth, int logicalHeight,
+        Path output, Consumer<PoseStack> renderer
+    ) throws IOException {
+        flush.run();
         PoseStack modelView = RenderSystem.getModelViewStack();
-        RenderSystem.backupProjectionMatrix();
+        Matrix4f projection = RenderSystem.getProjectionMatrix().copy();
+        var shader = RenderSystem.getShader();
+        int texture = RenderSystem.getShaderTexture(0);
+        float[] color = RenderSystem.getShaderColor().clone();
+        boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        int[] box = new int[4];
+        if (scissor) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
+        int src = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        int dst = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        int srcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        int dstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        int depthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+        TextureTarget target = null;
         modelView.pushPose();
         try {
-            target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+            RenderSystem.disableScissor();
+            RenderSystem.depthMask(true);
+            target = new TextureTarget(pixelWidth, pixelHeight, true, Minecraft.ON_OSX);
+            target.setClearColor(0, 0, 0, 0);
             target.clear(Minecraft.ON_OSX);
             target.bindWrite(true);
-            RenderSystem.setProjectionMatrix(
-                new Matrix4f().setOrtho(0.0F, logicalWidth, logicalHeight, 0.0F, 1000.0F, 21000.0F),
-                VertexSorting.ORTHOGRAPHIC_Z
-            );
+            RenderSystem.setProjectionMatrix(guiProjection(logicalWidth, logicalHeight));
             modelView.setIdentity();
-            modelView.translate(0.0F, 0.0F, -11000.0F);
+            modelView.translate(0, 0, -11000);
             RenderSystem.applyModelViewMatrix();
+            RenderSystem.setShaderColor(1, 1, 1, 1);
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.enableDepthTest();
-
-            GuiGraphics graphics = graphicsFactory.apply(
-                new GuiGraphics(minecraft, minecraft.renderBuffers().bufferSource())
-            );
-            renderer.accept(graphics);
-            graphics.flush();
-
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            try {
+                renderer.accept(new PoseStack());
+            } finally {
+                flush.run();
+            }
             if (output != null) {
                 try (NativeImage image = new NativeImage(target.width, target.height, false)) {
                     captureWithAlpha(target, image);
                     writePng(image, output);
                 }
             }
-            if (graphics instanceof ProbabilityCapturingGuiGraphics capturing) {
-                return List.copyOf(capturing.probabilityDraws());
-            }
-            return List.of();
         } finally {
             modelView.popPose();
             RenderSystem.applyModelViewMatrix();
-            RenderSystem.restoreProjectionMatrix();
-            target.destroyBuffers();
-            mainTarget.bindWrite(true);
-            RenderSystem.viewport(0, 0, mainTarget.viewWidth, mainTarget.viewHeight);
+            RenderSystem.setProjectionMatrix(projection);
+            if (target != null) target.destroyBuffers();
+            main.bindWrite(true);
+            RenderSystem.setShader(() -> shader);
+            RenderSystem.setShaderTexture(0, texture);
+            RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
+            RenderSystem.blendFuncSeparate(src, dst, srcAlpha, dstAlpha);
+            if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
+            if (depth) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
+            RenderSystem.depthMask(depthMask);
+            RenderSystem.depthFunc(depthFunc);
+            if (cull) RenderSystem.enableCull(); else RenderSystem.disableCull();
+            if (scissor) RenderSystem.enableScissor(box[0], box[1], box[2], box[3]);
+            else RenderSystem.disableScissor();
+        }
+    }
+
+    static Matrix4f guiProjection(int width, int height) {
+        // The 1.19.2 overload takes top before bottom. Only the viewport scales to physical pixels.
+        return Matrix4f.orthographic(0, width, 0, height, 1000, 21000);
+    }
+
+    public static List<ProbabilityText.Draw> renderJei(
+        int width, int height, int scale, Path output, Consumer<PoseStack> renderer
+    ) throws Exception {
+        try (JeiRenderScope scope = new JeiRenderScope()) {
+            renderGui(Math.multiplyExact(width, scale), Math.multiplyExact(height, scale), width, height, output, renderer);
+            return scope.labels();
         }
     }
 

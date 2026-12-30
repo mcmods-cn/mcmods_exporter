@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "cn.mcmod.wiki.exporter.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "mcmods_exporter.refmap.json",
+  "client": ["FontMixin", "ItemRendererMixin", "JeiIngredientMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

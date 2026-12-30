@@ -1,8 +1,8 @@
 # Export contract validation
 
-The current build targets Minecraft 1.20.1 and Java 17. The reference builds
-use Fabric Loader 0.16.14 with Fabric API 0.92.9+1.20.1, or Forge 47.4.21.
-Both use Architectury 9.2.14 and JEI 15.20.0.133. Follow the separate porting
+This branch targets Minecraft 1.19.2 and Java 17. The reference builds
+use Fabric Loader 0.16.14 with Fabric API 0.77.0+1.19.2, or Forge 43.4.20.
+Both use Architectury 6.5.90 and JEI 11.6.0.1024. Follow the separate porting
 guide for other Minecraft versions and loaders. [Build versions](../gradle.properties) · [Porting guide](version-porting.md)
 
 | Document | Current producer | Current schema validation | Prior format |
@@ -14,7 +14,7 @@ guide for other Minecraft versions and loaders. [Build versions](../gradle.prope
 | Natural generation | `mcmods-natural-generation/v2` | v2 normalized entries, partial data, and string category identifiers | v1 categories are not interpreted as v2 entries |
 | Loot tables | `mcmods-loot-tables/v2` | v2 definitions, missing counters and recursive pools | v1 is not interpreted as complete v2 pools |
 
-Each exported advancement carries a `rewards` field. Minecraft 1.20.1 writes
+Each exported advancement carries a `rewards` field. Minecraft 1.19.2 writes
 `null` for `AdvancementRewards.EMPTY` and an object for a reward definition.
 
 ## Build and contract checks
@@ -59,6 +59,9 @@ independent review, anonymous browser rendering and launcher verification as
 separate results. Preserve earlier failures and environment errors when rerunning.
 
 ## Validated source and artifacts
+
+The archived 1.20.1 evidence below applies to those commits and environments.
+For this branch, use the build versions above and a separate 1.19.2 game export.
 
 The 2026-11-23 builds and development-client exports are tied to exporter
 source `5d058d38984c26ee1eb96cf29bdd92dc32617f4b`. A clean source archive
