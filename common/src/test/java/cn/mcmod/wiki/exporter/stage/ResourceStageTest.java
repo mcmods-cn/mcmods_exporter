@@ -10,10 +10,11 @@ import com.google.gson.JsonParser;
 import net.minecraft.SharedConstants;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.FolderPackResources;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.SimpleResource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,7 +24,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,7 +49,7 @@ class ResourceStageTest {
         try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES,
             List.of(new FolderPackResources(pack.toFile()))) {
             @Override
-            public Optional<Resource> getResource(ResourceLocation id) {
+            public Resource getResource(ResourceLocation id) throws IOException {
                 lookups.add(id);
                 return super.getResource(id);
             }
@@ -101,9 +101,9 @@ class ResourceStageTest {
         var packResources = new FolderPackResources(pack.toFile());
         try (var manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(packResources)) {
             @Override
-            public Optional<Resource> getResource(ResourceLocation id) {
+            public Resource getResource(ResourceLocation id) throws IOException {
                 if (stone.equals(id)) {
-                    return Optional.of(new Resource("pack", () -> new InputStream() {
+                    return new SimpleResource("pack", id, new InputStream() {
                         private int remaining = 100;
 
                         @Override
@@ -113,7 +113,7 @@ class ResourceStageTest {
                             }
                             throw new IOException("pack stream interrupted");
                         }
-                    }));
+                    }, null);
                 }
                 if (torch.equals(id)) {
                     throw new IllegalStateException("pack lookup unavailable");

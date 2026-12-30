@@ -11,7 +11,6 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -29,6 +28,7 @@ public final class LanguageStage implements ExportStage {
     private final Map<String, List<LanguageSource>> sources = new HashMap<>();
     private final JsonArray languageIndex = new JsonArray();
     private int nextLocale;
+    private ResourceManager manager;
 
     @Override
     public String id() {
@@ -41,23 +41,25 @@ public final class LanguageStage implements ExportStage {
     }
 
     void prepare(ExportContext context, ResourceManager resources) {
+        manager = resources;
+        // 1.18.2 opens streams eagerly. Retain IDs only until this locale is exported.
+        var files = resources.listResources("lang", name -> name.endsWith(".json"));
         TreeSet<String> discovered = new TreeSet<>();
-        resources.listResources("lang", id -> context.matches(id) && LANGUAGE_FILE.matcher(id.getPath()).matches())
-            .keySet().forEach(id -> {
-                Matcher matcher = LANGUAGE_FILE.matcher(id.getPath());
-                if (matcher.matches()) {
-                    discovered.add(matcher.group(1));
-                }
-            });
+        for (ResourceLocation id : files) {
+            Matcher matcher = LANGUAGE_FILE.matcher(id.getPath());
+            if (context.matches(id) && matcher.matches()) discovered.add(matcher.group(1));
+        }
         context.includeLanguages(discovered);
 
         Map<String, String> localesByPath = new HashMap<>();
         context.languages().forEach(locale -> localesByPath.put("lang/" + locale + ".json", locale));
-        resources.listResourceStacks("lang", id -> localesByPath.containsKey(id.getPath())).forEach((id, stack) -> {
+        for (ResourceLocation id : files) {
             String locale = localesByPath.get(id.getPath());
-            sources.computeIfAbsent(locale, ignored -> new ArrayList<>())
-                .add(new LanguageSource(id, context.matches(id), stack));
-        });
+            if (locale != null) {
+                sources.computeIfAbsent(locale, ignored -> new ArrayList<>())
+                    .add(new LanguageSource(id, context.matches(id)));
+            }
+        }
         // Dependencies first, then the selected namespaces. Each resource stack
         // already follows the resource manager's low-to-high pack priority.
         Comparator<LanguageSource> order = Comparator.comparing(LanguageSource::target).thenComparing(LanguageSource::id);
@@ -85,10 +87,17 @@ public final class LanguageStage implements ExportStage {
         Map<String, String> localizationTranslations = new LinkedHashMap<>();
         Map<String, String> exportedTranslations = new LinkedHashMap<>();
         for (LanguageSource source : group) {
-            for (Resource resource : source.stack()) {
+            List<Resource> stack;
+            try {
+                stack = manager.getResources(source.id());
+            } catch (IOException failure) {
+                context.report().error(ID, source.id(), failure);
+                continue;
+            }
+            for (Resource resource : stack) {
                 Map<String, String> resourceValues = new LinkedHashMap<>();
-                try (InputStream input = resource.open()) {
-                    Language.loadFromJson(input, resourceValues::put);
+                try (resource) {
+                    Language.loadFromJson(resource.getInputStream(), resourceValues::put);
                     localizationTranslations.putAll(resourceValues);
                     if (source.target()) {
                         exportedTranslations.putAll(resourceValues);
@@ -116,5 +125,5 @@ public final class LanguageStage implements ExportStage {
         languageIndex.add(languageEntry);
     }
 
-    private record LanguageSource(ResourceLocation id, boolean target, List<Resource> stack) { }
+    private record LanguageSource(ResourceLocation id, boolean target) { }
 }

@@ -24,7 +24,8 @@ import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.chat.TextComponent;
+import net.minecraft.network.chat.TranslatableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Recipe;
@@ -162,7 +163,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
                 addLocalizedComponent(context, categoryJson, "title", category.value.getTitle());
             } catch (Throwable failure) {
                 context.report().error(ID, categoryId + ":title", failure);
-                addLocalizedComponent(context, categoryJson, "title", Component.literal(categoryId));
+                addLocalizedComponent(context, categoryJson, "title", new TextComponent(categoryId));
             }
             categoryJson.addProperty("width", category.width);
             categoryJson.addProperty("height", category.height);
@@ -203,9 +204,9 @@ public final class JeiRecipeGuiStage implements ExportStage {
                     templateCollectionPath(context, type.getUid());
                     recipeCollectionPath(context, type.getUid());
                     IDrawable background = category.getBackground();
-                    int width = category.getWidth();
-                    int height = category.getHeight();
-                    if (background == null || width <= 0 || height <= 0) {
+                    int width = background.getWidth();
+                    int height = background.getHeight();
+                    if (width <= 0 || height <= 0) {
                         throw new IllegalArgumentException("Invalid JEI category background");
                     }
                     categories.add(new Category(type, category, background, width, height));
@@ -286,10 +287,9 @@ public final class JeiRecipeGuiStage implements ExportStage {
 
     @SuppressWarnings({"rawtypes", "unchecked", "removal"})
     private void renderEntry(ExportContext context, Entry entry, boolean includeRecipeBindings) throws Exception {
-        JeiLayoutCapture layout = new JeiLayoutCapture(runtime.getIngredientManager(),
-            runtime.getJeiHelpers().getPlatformFluidHelper(),
+        JeiLayoutCapture layout = new JeiLayoutCapture(runtime, JeiPlatform.instance,
             failure -> context.report().error(ID, recipeKey(entry) + ":slot", failure));
-        layout.capture(entry.category.value, entry.recipe, runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup());
+        layout.capture(entry.category.value, entry.recipe, JeiLayoutCapture.EMPTY_FOCUS);
 
         int contentWidth = entry.category.width;
         int contentHeight = entry.category.height;
@@ -401,7 +401,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             json.addProperty("role", jeiRole);
             json.addProperty("jei_role", jeiRole);
             slot.getSlotName().ifPresent(name -> json.addProperty("name", name));
-            writeSlotGeometry(json, captured.rect());
+            writeSlotGeometry(json, captured.rect(), captured.visualRect());
 
             JsonArray alternatives = new JsonArray();
             slot.getAllIngredients().forEach(ingredient -> {
@@ -415,7 +415,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
             json.add("alternatives", alternatives);
 
             try {
-                List<ItemStack> items = slot.getItemStacks().toList();
+                List<ItemStack> items = slot.getIngredients(VanillaTypes.ITEM_STACK).toList();
                 if (!items.isEmpty()) {
                     manager.getIngredientHelper(VanillaTypes.ITEM_STACK)
                         .getTagEquivalent(items)
@@ -430,7 +430,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
                     JsonObject line = new JsonObject();
                     line.addProperty("text", component.getString());
                     line.add("texts", context.componentNames(component));
-                    if (component.getContents() instanceof TranslatableContents translatable) {
+                    if (component instanceof TranslatableComponent translatable) {
                         line.addProperty("translation_key", translatable.getKey());
                     }
                     tooltip.add(line);
@@ -487,7 +487,7 @@ public final class JeiRecipeGuiStage implements ExportStage {
         }
         JeiIngredientCompat.writeStackData(json, ingredient);
 
-        typedIngredient.getItemStack().ifPresent(stack -> {
+        typedIngredient.getIngredient(VanillaTypes.ITEM_STACK).ifPresent(stack -> {
             JsonObject stackJson = ExportContext.stackJson(stack);
             stackJson.entrySet().forEach(entry -> json.add(entry.getKey(), entry.getValue()));
         });
@@ -497,15 +497,18 @@ public final class JeiRecipeGuiStage implements ExportStage {
     private static void addLocalizedComponent(ExportContext context, JsonObject target, String field, Component component) {
         target.addProperty(field + "_component", Component.Serializer.toJson(component));
         target.add(field + "_names", context.componentNames(component));
-        if (component.getContents() instanceof TranslatableContents translatable) {
+        if (component instanceof TranslatableComponent translatable) {
             target.addProperty(field + "_translation_key", translatable.getKey());
         }
     }
 
     static void writeSlotGeometry(JsonObject slot, Rect2i source) {
-        JsonObject bounds = rect(PADDING + source.getX(), PADDING + source.getY(), source.getWidth(), source.getHeight());
-        slot.add("rect", bounds);
-        slot.add("visual_rect", bounds.deepCopy());
+        writeSlotGeometry(slot, source, source);
+    }
+
+    private static void writeSlotGeometry(JsonObject slot, Rect2i bounds, Rect2i visual) {
+        slot.add("rect", rect(PADDING + bounds.getX(), PADDING + bounds.getY(), bounds.getWidth(), bounds.getHeight()));
+        slot.add("visual_rect", rect(PADDING + visual.getX(), PADDING + visual.getY(), visual.getWidth(), visual.getHeight()));
     }
 
     private static JsonObject rect(int x, int y, int width, int height) {

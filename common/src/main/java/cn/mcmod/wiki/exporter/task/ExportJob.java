@@ -8,6 +8,7 @@ import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextComponent;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
@@ -91,7 +92,7 @@ final class ExportJob {
                 context.report().finish(false);
                 packaging.prepare(manifest(archive.getFileName().toString()));
                 phase = Phase.PACKAGING;
-                notify(Component.literal("[mcmods_exporter] 正在打包。"));
+                notify(new TextComponent("[mcmods_exporter] 正在打包。"));
                 return;
             }
             ExportStage stage = stages.getFirst();
@@ -101,23 +102,23 @@ final class ExportJob {
                     stageStarted = true;
                     context.report().stageStarted(stage.id());
                     stage.start(context);
-                    notify(Component.literal("[mcmods_exporter] 开始: " + stage.id()));
+                    notify(new TextComponent("[mcmods_exporter] 开始: " + stage.id()));
                 }
                 StageResult result = stage.step(context);
                 workSteps++;
                 if (result == StageResult.DONE) {
                     context.report().stageFinished(stage.id());
-                    notify(Component.literal("[mcmods_exporter] 完成: " + stage.id()));
+                    notify(new TextComponent("[mcmods_exporter] 完成: " + stage.id()));
                     stages.removeFirst();
                     stageStarted = false;
                 } else if (workSteps % 100 == 0 && !stage.progress().isBlank()) {
-                    notify(Component.literal("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
+                    notify(new TextComponent("[mcmods_exporter] " + stage.id() + " " + stage.progress()));
                 }
             } catch (Throwable throwable) {
                 discardStage(stage, throwable);
                 ExportReport.rethrowFatal(throwable);
                 context.report().stageFailed(stage.id(), throwable);
-                notify(Component.literal("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
+                notify(new TextComponent("[mcmods_exporter] 阶段失败，已记录并继续: " + stage.id()));
                 stages.removeFirst();
                 stageStarted = false;
             } finally {
@@ -188,14 +189,14 @@ final class ExportJob {
             context.report().closeDiagnostics();
         }
         if (packaged) {
-            notify(Component.literal("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
+            notify(new TextComponent("[mcmods_exporter] 导出完成: " + archive.toAbsolutePath()));
             if (!clientStopping && config.exitAfterExport() && sourceIsActive()) {
                 context.minecraft().stop();
             }
         } else if (cancelled) {
-            notify(Component.literal("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
+            notify(new TextComponent("[mcmods_exporter] 已取消: " + context.root().toAbsolutePath()));
         } else {
-            notify(Component.literal("[mcmods_exporter] 无法生成 ZIP。请检查输出目录和本地游戏日志。"));
+            notify(new TextComponent("[mcmods_exporter] 无法生成 ZIP。请检查输出目录和本地游戏日志。"));
         }
     }
 

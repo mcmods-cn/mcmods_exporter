@@ -4,6 +4,7 @@
   "package": "cn.mcmod.wiki.exporter.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "mcmods_exporter.refmap.json",
+  "plugin": "cn.mcmod.wiki.exporter.mixin.JeiMixinPlugin",
   "client": ["FontMixin", "ItemRendererMixin", "JeiIngredientMixin"],
   "injectors": { "defaultRequire": 1 }
 }

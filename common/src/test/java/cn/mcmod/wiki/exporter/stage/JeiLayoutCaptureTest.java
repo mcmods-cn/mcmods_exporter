@@ -11,17 +11,18 @@ import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Vector4f;
 import mezz.jei.api.constants.VanillaTypes;
+import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
+import mezz.jei.api.gui.builder.IRecipeSlotBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
-import mezz.jei.api.helpers.IJeiHelpers;
-import mezz.jei.api.helpers.IPlatformFluidHelper;
 import mezz.jei.api.ingredients.IIngredientHelper;
 import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.ingredients.IIngredientTypeWithSubtypes;
+import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.ingredients.ITypedIngredient;
-import mezz.jei.api.recipe.IFocusFactory;
+import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.IRecipeCatalystLookup;
 import mezz.jei.api.recipe.IRecipeCategoriesLookup;
@@ -35,6 +36,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
@@ -63,6 +65,7 @@ import java.util.stream.Stream;
 import static mezz.jei.api.recipe.RecipeIngredientRole.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+@SuppressWarnings("removal")
 class JeiLayoutCaptureTest {
     private static final ResourceLocation ID = new ResourceLocation("fixture", "machine");
     private static final IIngredientType<String> CUSTOM = () -> String.class;
@@ -74,7 +77,8 @@ class JeiLayoutCaptureTest {
     private final List<String> draws = new ArrayList<>();
     private final List<Throwable> failures = new ArrayList<>();
     private final IIngredientManager manager = manager();
-    private final JeiLayoutCapture layout = new JeiLayoutCapture(manager, new FluidsBridge(), failures::add);
+    private final IJeiRuntime fixture = fixture(manager);
+    private final JeiLayoutCapture layout = new JeiLayoutCapture(fixture, new FluidsBridge(), failures::add);
     private final Category category = new Category();
     private final IFocusGroup emptyFocus = proxy(IFocusGroup.class, (self, method, args) -> {
         assertEquals("isEmpty", method.getName());
@@ -145,7 +149,7 @@ class JeiLayoutCaptureTest {
         JeiSlotSemantics.enrich(slots, List.of());
         assertEquals(0.25, output.get("chance").getAsDouble());
         var first = JeiLayoutTemplateJson.split(slots);
-        var other = new JeiLayoutCapture(manager, new FluidsBridge(), failures::add);
+        var other = new JeiLayoutCapture(fixture, new FluidsBridge(), failures::add);
         other.capture(category, "quartz", emptyFocus);
         var otherSlots = JeiRecipeGuiStage.serializeSlots(context, other, manager);
         JeiSlotSemantics.enrich(otherSlots, List.of());
@@ -161,7 +165,7 @@ class JeiLayoutCaptureTest {
         var slot = layout.addSlot(OUTPUT, 0, 0);
         slot.addIngredientsUnsafe(Arrays.asList("resin", null, new ItemStack(Items.COAL), "ore"));
         slot.addTooltipCallback((view, lines) -> { throw new LinkageError("optional mod"); });
-        slot.addTooltipCallback((view, lines) -> lines.add(Component.literal("20%")));
+        slot.addTooltipCallback((view, lines) -> lines.add(new TextComponent("20%")));
         var captured = layout.slots().get(0);
         assertEquals(3, captured.view().getAllIngredients().count());
         assertEquals(1, captured.view().getItemStacks().count());
@@ -232,15 +236,9 @@ class JeiLayoutCaptureTest {
             }
             default -> throw new AssertionError(method);
         });
-        IJeiHelpers helpers = proxy(IJeiHelpers.class, (self, method, args) -> switch (method.getName()) {
-            case "getPlatformFluidHelper" -> new FluidsBridge();
-            case "getFocusFactory" -> proxy(IFocusFactory.class, (factory, call, values) -> emptyFocus);
-            default -> throw new AssertionError(method);
-        });
         var runtime = proxy(IJeiRuntime.class, (self, method, args) -> switch (method.getName()) {
             case "getRecipeManager" -> recipeManager;
             case "getIngredientManager" -> manager;
-            case "getJeiHelpers" -> helpers;
             default -> throw new AssertionError(method);
         });
         var context = new ExportContext(null,
@@ -266,6 +264,132 @@ class JeiLayoutCaptureTest {
         assertFalse(json.getAsJsonArray("recipes").get(1).getAsJsonObject().get("layout_available").getAsBoolean());
     }
 
+    private class LegacyCategory implements IRecipeCategory<String> {
+        @Override public ResourceLocation getUid() { return ID; }
+        @Override public Class<String> getRecipeClass() { return String.class; }
+        @Override public Component getTitle() { return new TextComponent("Legacy"); }
+        @Override public IDrawable getBackground() { return new Layer("base", 100, 60); }
+        @Override public IDrawable getIcon() { return null; }
+
+        @Override public void setIngredients(String recipe, IIngredients values) {
+            values.setInputIngredients(List.of(Ingredient.of(Items.COAL, Items.CHARCOAL), Ingredient.EMPTY));
+            values.setOutput(VanillaTypes.ITEM_STACK, new ItemStack(Items.DIAMOND, 3));
+            values.setInput(CUSTOM, "overwritten");
+            values.setInputLists(CUSTOM, List.of(Arrays.asList("gas", null, "slurry")));
+            values.setOutputs(CUSTOM, List.of("first", "second"));
+        }
+
+        @Override public void setRecipe(IRecipeLayout legacy, String recipe, IIngredients values) {
+            assertNull(legacy.getFocus(CUSTOM));
+            legacy.setShapeless();
+            legacy.moveRecipeTransferButton(90, 10);
+            var items = legacy.getItemStacks();
+            assertSame(items, legacy.getIngredientsGroup(VanillaTypes.ITEM_STACK));
+            items.addTooltipCallback((index, input, value, lines) -> {
+                if (index == 3 && !input) lines.add(new TextComponent("Chance 15%"));
+            });
+            items.init(3, false, 60, 9);
+            items.init(12, true, 24, 5);
+            items.init(1, true, 2, 5);
+            items.setBackground(1, new Layer("frame", 18, 18));
+            items.set(values);
+            assertEquals(3, items.getGuiIngredients().get(3).getDisplayedIngredient().getCount());
+            assertTrue(items.getGuiIngredients().get(12).getAllIngredients().isEmpty());
+            var custom = legacy.getIngredientsGroup(CUSTOM);
+            assertSame(custom, legacy.getIngredientsGroup(CUSTOM));
+            custom.init(1, true, new TestRenderer(11, 30), 78, 10, 15, 36, 2, 3);
+            custom.init(9, false, 32, 28);
+            custom.init(4, false, 18, 28);
+            custom.setBackground(1, new Layer("tank", 15, 36));
+            custom.set(values);
+            assertEquals("second", custom.getGuiIngredients().get(9).getDisplayedIngredient());
+            custom.set(9, List.of(recipe, "dust"));
+            custom.set(4, "solid");
+            custom.addTooltipCallback((index, input, value, lines) -> {
+                if (index == 9) lines.add(new TextComponent("50%"));
+            });
+        }
+
+        @Override public void draw(String recipe, PoseStack pose, double x, double y) {
+            assertEquals(-10000, x);
+            assertEquals(-10000, y);
+            new Layer("legacy", 1, 1).draw(pose);
+        }
+    }
+
+    @Test
+    void legacyKeepsGroupIndicesRoleOrderInsetsCallbacksAndAlternatives(@TempDir Path root) {
+        var legacy = new LegacyCategory();
+        layout.capture(legacy, "resin", JeiLayoutCapture.EMPTY_FOCUS);
+        assertEquals(ID, legacy.getRecipeType().getUid());
+        var context = new ExportContext(null,
+            ExportConfig.fromSystemProperties(root, false, "all", ExportProfile.ALL), root, new ExportReport());
+        var slots = JeiRecipeGuiStage.serializeSlots(context, layout, manager);
+        assertEquals(6, slots.size());
+        assertTrue(layout.shapeless());
+        assertEquals(List.of(OUTPUT, INPUT, INPUT, INPUT, OUTPUT, OUTPUT),
+            layout.slots().stream().map(s -> s.view().getRole()).toList());
+        assertEquals(3, slots.get(0).getAsJsonObject().getAsJsonArray("alternatives")
+            .get(0).getAsJsonObject().get("amount").getAsInt());
+        assertFalse(slots.get(1).getAsJsonObject().get("clickable").getAsBoolean());
+        assertEquals(2, slots.get(2).getAsJsonObject().getAsJsonArray("alternatives").size());
+        assertLegacyBounds(slots.get(2).getAsJsonObject(), List.of(6, 9, 18, 18), List.of(7, 10, 16, 16));
+        assertLegacyBounds(slots.get(3).getAsJsonObject(), List.of(82, 14, 15, 36), List.of(84, 17, 11, 30));
+        assertEquals(List.of("gas", "slurry"), layout.slots().get(3).view().getIngredients(CUSTOM).toList());
+        assertEquals(List.of("resin", "dust"), layout.slots().get(4).view().getIngredients(CUSTOM).toList());
+        assertEquals(List.of("solid"), layout.slots().get(5).view().getIngredients(CUSTOM).toList());
+        JeiSlotSemantics.enrich(slots, List.of());
+        assertEquals(0.15, slots.get(0).getAsJsonObject().get("chance").getAsDouble());
+        assertEquals(0.5, slots.get(4).getAsJsonObject().get("chance").getAsDouble());
+        var pose = new PoseStack();
+        layout.draw(legacy, "resin", legacy.getBackground(), pose, 4);
+        assertTrue(pose.clear());
+        assertEquals(List.of("base:4,4", "frame:6,9", "tank:82,14", "legacy:4,4"), draws);
+        assertTrue(failures.isEmpty(), failures.toString());
+    }
+
+    private static void assertLegacyBounds(JsonObject slot, List<Integer> outer, List<Integer> visual) {
+        for (String key : List.of("rect", "visual_rect")) {
+            var rect = slot.getAsJsonObject(key);
+            assertEquals(key.equals("rect") ? outer : visual, List.of("x", "y", "width", "height").stream()
+                .map(field -> rect.get(field).getAsInt()).toList());
+        }
+    }
+
+    @Test
+    void mixedCategoryPrefersTransitionalBuilderAndDrawsModernHookOnce() {
+        var mixed = new LegacyCategory() {
+            @Override public void setRecipe(IRecipeLayoutBuilder builder, String recipe, List<? extends IFocus<?>> focuses) {
+                assertTrue(focuses.isEmpty());
+                builder.addSlot(INPUT, 5, 8).addIngredient(CUSTOM, recipe);
+            }
+            @Override public void setIngredients(String recipe, IIngredients values) { fail("builder already used"); }
+            @Override public void draw(String recipe, IRecipeSlotsView slots, PoseStack pose, double x, double y) {
+                assertTrue(slots.getSlotViews().get(0).isEmpty());
+                new Layer("modern", 1, 1).draw(pose);
+            }
+        };
+        layout.capture(mixed, "gas", JeiLayoutCapture.EMPTY_FOCUS);
+        assertEquals(1, layout.slots().size());
+        assertEquals("gas", layout.slots().get(0).view().getDisplayedIngredient(CUSTOM).orElseThrow());
+        layout.draw(mixed, "gas", mixed.getBackground(), new PoseStack(), 4);
+        assertEquals(List.of("base:4,4", "modern:4,4"), draws);
+    }
+
+    @Test
+    void discardsPartialBuilderBeforeLegacyFallback() {
+        var mixed = new LegacyCategory() {
+            @Override public void setRecipe(IRecipeLayoutBuilder builder, String recipe, IFocusGroup focuses) {
+                builder.addSlot(OUTPUT, 0, 0).addIngredient(CUSTOM, "discard");
+                throw new AbstractMethodError("incompatible extension");
+            }
+        };
+        layout.capture(mixed, "resin", JeiLayoutCapture.EMPTY_FOCUS);
+        assertEquals(6, layout.slots().size());
+        assertEquals(1, failures.size());
+        assertInstanceOf(AbstractMethodError.class, failures.get(0));
+    }
+
     private static void assertBounds(JsonObject slot, int x, int y, int width, int height) {
         JsonObject rect = slot.getAsJsonObject("rect");
         assertEquals(rect, slot.get("visual_rect"));
@@ -275,8 +399,10 @@ class JeiLayoutCaptureTest {
 
     private class Category implements IRecipeCategory<Object> {
         private final IDrawable base = new Layer("base", 120, 60);
+        @Override public ResourceLocation getUid() { return ID; }
+        @Override public Class<Object> getRecipeClass() { return Object.class; }
         @Override public RecipeType<Object> getRecipeType() { return new RecipeType<>(ID, Object.class); }
-        @Override public Component getTitle() { return Component.literal("Processing"); }
+        @Override public Component getTitle() { return new TextComponent("Processing"); }
         @Override public IDrawable getBackground() { return base; }
         @Override public IDrawable getIcon() { return null; }
         @Override public ResourceLocation getRegistryName(Object value) {
@@ -294,7 +420,7 @@ class JeiLayoutCaptureTest {
                 .setCustomRenderer(CUSTOM, new TestRenderer(23, 11))
                 .setOverlay(new Layer("overlay", 20, 20), 2, -3)
                 .addIngredients(CUSTOM, List.of((String) value, "ore"))
-                .addTooltipCallback((slot, lines) -> lines.add(Component.literal("Chance 25%")));
+                .addTooltipCallback((slot, lines) -> lines.add(new TextComponent("Chance 25%")));
             builder.createFocusLink(input, output);
             builder.addSlot(CATALYST, 90, 0).setSlotName("tank").setFluidRenderer(10000, false, 16, 58)
                 .addFluidStack(Fluids.WATER, 8_100_000_000L, stack.getTag()).addFluidStack(Fluids.LAVA, 1000);
@@ -332,15 +458,27 @@ class JeiLayoutCaptureTest {
         @Override public List<Component> getTooltip(String value, TooltipFlag flag) { return List.of(); }
     }
 
-    private record Typed<T>(IIngredientType<T> getType, T getIngredient) implements ITypedIngredient<T> {}
-    public record Liquid(Fluid fluid, long getAmount, Optional<CompoundTag> getTag) {}
-    private static final class FluidsBridge implements IPlatformFluidHelper<Liquid> {
-        @Override public IIngredientTypeWithSubtypes<Fluid, Liquid> getFluidIngredientType() { return LIQUID; }
-        @Override public long bucketVolume() { return 81000; }
-        @Override public Liquid create(Fluid fluid, long n) { return create(fluid, n, null); }
-        @Override public Liquid create(Fluid fluid, long n, CompoundTag tag) {
-            return new Liquid(fluid, n, Optional.ofNullable(tag));
+    private record Typed<T>(IIngredientType<T> getType, T getIngredient) implements ITypedIngredient<T> {
+        @Override public <V> Optional<V> getIngredient(IIngredientType<V> type) {
+            return type == getType ? Optional.of(type.getIngredientClass().cast(getIngredient)) : Optional.empty();
         }
+    }
+
+    public record Liquid(Fluid fluid, long getAmount, Optional<CompoundTag> getTag) {}
+
+    private static final class FluidsBridge extends JeiPlatform {
+        @Override void addFluid(IJeiRuntime runtime, IRecipeSlotBuilder slot, Fluid fluid, long amount, CompoundTag tag) {
+            slot.addIngredient(LIQUID, new Liquid(fluid, amount, Optional.ofNullable(tag)));
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static IJeiRuntime fixture(IIngredientManager manager) {
+        return proxy(IJeiRuntime.class, (self, method, args) -> switch (method.getName()) {
+            case "createTypedIngredient" -> new Typed((IIngredientType) args[0], args[1]);
+            case "getIngredientManager" -> manager;
+            default -> throw new AssertionError(method);
+        });
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -352,8 +490,7 @@ class JeiLayoutCaptureTest {
             default -> throw new AssertionError(method);
         });
         return proxy(IIngredientManager.class, (self, method, args) -> switch (method.getName()) {
-            case "createTypedIngredient" -> Optional.of(new Typed((IIngredientType) args[0], args[1]));
-            case "getIngredientTypeChecked" -> Optional.of(args[0] instanceof ItemStack ? VanillaTypes.ITEM_STACK : CUSTOM);
+            case "getIngredientType" -> args[0] instanceof ItemStack ? VanillaTypes.ITEM_STACK : CUSTOM;
             case "getIngredientHelper" -> helper;
             case "getIngredientRenderer" -> proxy(IIngredientRenderer.class, (renderer, call, values) -> {
                 if (call.getName().equals("getTooltip")) return List.of();

@@ -11,7 +11,7 @@ import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.chat.TranslatableComponent;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -205,7 +205,7 @@ public final class AdvancementStage extends OnceStage {
 
     private static void addComponent(ExportContext context, JsonObject target, String field, Component component) {
         target.add(field + "_names", context.componentNames(component));
-        if (component.getContents() instanceof TranslatableContents translatable) {
+        if (component instanceof TranslatableComponent translatable) {
             target.addProperty(field + "_translation_key", translatable.getKey());
         }
     }

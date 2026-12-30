@@ -13,6 +13,20 @@ loom {
     }
 }
 
+// The 1.18.2 userdev requests a classified tool JAR. Resolve it from Forge's
+// release repository, avoiding negative artifact metadata from the aggregate endpoint.
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                url "https://maven.minecraftforge.net/releases/"
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("net.minecraftforge", "binarypatcher") }
+    }
+}
+
 configurations {
     common
     shadowBundle
@@ -22,11 +36,21 @@ configurations {
 }
 
 dependencies {
+    modCompileOnly "mezz.jei:jei-${rootProject.minecraft_version}:${rootProject.jei_forge_version}:api"
+    testImplementation platform("org.junit:junit-bom:5.10.3")
+    testImplementation "org.junit.jupiter:junit-jupiter"
     forge "net.minecraftforge:forge:${rootProject.forge_version}"
     modApi "dev.architectury:architectury-forge:${rootProject.architectury_version}"
 
     common(project(path: ":common", configuration: "namedElements")) { transitive false }
     shadowBundle project(path: ":common", configuration: "transformProductionForge")
+}
+
+// Exercise the shared bytecode against JEI 9 itself, including Forge-only legacy fluid groups.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+test {
+    useJUnitPlatform()
+    classpath += sourceSets.main.compileClasspath
 }
 
 processResources {

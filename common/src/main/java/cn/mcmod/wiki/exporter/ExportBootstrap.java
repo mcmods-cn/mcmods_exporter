@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextComponent;
 
 import java.util.Set;
 import java.util.TreeSet;
@@ -59,7 +60,7 @@ public final class ExportBootstrap {
     public static boolean startManual(String namespace, ExportProfile profile, Consumer<Component> notifier) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
-            notifier.accept(Component.literal("[mcmods_exporter] 请先进入一个世界，确保配方、进度和动态标签已同步。"));
+            notifier.accept(new TextComponent("[mcmods_exporter] 请先进入一个世界，确保配方、进度和动态标签已同步。"));
             return false;
         }
         ExportConfig config = ExportConfig.fromSystemProperties(minecraft.gameDirectory.toPath(), false, namespace, profile);
@@ -79,7 +80,7 @@ public final class ExportBootstrap {
         return component -> {
             McModsExporter.LOGGER.info(component.getString());
             if (minecraft.player != null) {
-                minecraft.player.sendSystemMessage(component);
+                minecraft.player.displayClientMessage(component, false);
             }
         };
     }

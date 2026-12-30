@@ -11,6 +11,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.architectury.platform.Mod;
 import dev.architectury.platform.Platform;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
@@ -21,6 +22,7 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.GenerationStep;
 
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -109,8 +111,8 @@ public final class WorldgenDataStage implements ExportStage {
         registries = collectRuntimeRegistries(context);
         var server = context.minecraft().getSingleplayerServer();
         if (server != null) {
-            // 1.19.2 publishes dynamic registry keys and their full codecs together.
-            // Forge also registers data-pack registries (including modifiers) here.
+            // 1.18.2 publishes dynamic registry keys and their full codecs together.
+            // Encode the live biomes after Forge BiomeLoadingEvent and Fabric modifications.
             var types = StreamSupport.stream(RegistryAccess.knownRegistries().spliterator(), false)
                 .filter(type -> isWorldRegistry(type.key().location().toString()))
                 .iterator();
@@ -216,20 +218,34 @@ public final class WorldgenDataStage implements ExportStage {
         Map<String, DataFile> files
     ) {
         for (String prefix : DATA_PREFIXES) {
-            Map<ResourceLocation, Resource> resources = manager.listResources(
-                prefix,
-                id -> shouldCopyDataResource(id.getPath())
-            );
-            resources.entrySet().stream()
-                .sorted(Map.Entry.comparingByKey(Comparator.comparing(ResourceLocation::toString)))
-                .filter(entry -> context.matches(entry.getKey()) || resourceOwnedByTarget(context, entry.getValue()))
-                .forEach(entry -> copyResource(context, entry.getKey(), entry.getValue(), files));
+            // Pack predicates see filenames only. Classify the complete ID after listing.
+            var resources = manager.listResources(prefix, name -> name.endsWith(".json"));
+            for (ResourceLocation id : resources.stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
+                if (!shouldCopyDataResource(id.getPath())) continue;
+                try (Resource resource = manager.getResource(id)) {
+                    if (context.matches(id) || resourceOwnedByTarget(context, resource)) {
+                        copyResource(context, id, resource, files);
+                    }
+                } catch (Exception failure) {
+                    context.report().error(ID, "data:" + id, failure);
+                }
+            }
         }
         copyReferencedLootTables(context, manager, files);
-        return (int) manager.listResources("structures", id -> isStructureTemplatePath(id.getPath()))
-            .entrySet().stream()
-            .filter(entry -> context.matches(entry.getKey()) || resourceOwnedByTarget(context, entry.getValue()))
-            .count();
+        int omitted = 0;
+        for (ResourceLocation id : manager.listResources("structures", name -> name.endsWith(".nbt"))) {
+            if (!isStructureTemplatePath(id.getPath())) continue;
+            if (context.matches(id)) {
+                omitted++;
+            } else {
+                try (Resource resource = manager.getResource(id)) {
+                    if (resourceOwnedByTarget(context, resource)) omitted++;
+                } catch (Exception failure) {
+                    context.report().error(ID, "structure:" + id, failure);
+                }
+            }
+        }
+        return omitted;
     }
 
     private static void copyResource(
@@ -243,11 +259,11 @@ public final class WorldgenDataStage implements ExportStage {
         }
         try {
             Path target = ExportPaths.resourceFile(context.root(), "data", resourceId);
-            ExportFiles.copy(target, resource::open);
+            ExportFiles.copy(target, resource::getInputStream);
             DataFile file = describeFile(
                 resourceId,
                 target,
-                sourceModId(context, resourceId, resource.sourcePackId())
+                sourceModId(context, resourceId, resource.getSourceName())
             );
             if (file != null) {
                 files.put(resourceId.toString(), file);
@@ -316,7 +332,7 @@ public final class WorldgenDataStage implements ExportStage {
         if (context.config().namespaces().isEmpty()) {
             return false;
         }
-        String packId = resource.sourcePackId().toLowerCase(java.util.Locale.ROOT);
+        String packId = resource.getSourceName().toLowerCase(java.util.Locale.ROOT);
         for (String namespace : context.config().namespaces()) {
             int offset = -1;
             while ((offset = packId.indexOf(namespace, offset + 1)) >= 0) {
@@ -377,10 +393,12 @@ public final class WorldgenDataStage implements ExportStage {
                     reference.getNamespace(),
                     "loot_tables/" + reference.getPath() + ".json"
                 );
-                var resource = manager.getResource(resourceId);
-                if (resource.isPresent()) {
-                    copyResource(context, resourceId, resource.get(), files);
+                if (!manager.hasResource(resourceId)) continue;
+                try (Resource resource = manager.getResource(resourceId)) {
+                    copyResource(context, resourceId, resource, files);
                     copied = true;
+                } catch (Exception failure) {
+                    context.report().error(ID, "loot:" + resourceId, failure);
                 }
             }
         } while (copied);
@@ -595,7 +613,10 @@ public final class WorldgenDataStage implements ExportStage {
         JsonArray biomes = new JsonArray();
         int spawnCount = 0;
         if (context.minecraft().level != null) {
-            Registry<Biome> registry = context.minecraft().level.registryAccess().registryOrThrow(Registry.BIOME_REGISTRY);
+            // Client biome sync omits server-side spawn and generation settings.
+            var server = context.minecraft().getSingleplayerServer();
+            var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
+            Registry<Biome> registry = access.registryOrThrow(Registry.BIOME_REGISTRY);
             for (Map.Entry<net.minecraft.resources.ResourceKey<Biome>, Biome> registryEntry : registry.entrySet().stream()
                 .sorted(Comparator.comparing(entry -> entry.getKey().location().toString()))
                 .toList()) {
@@ -704,6 +725,21 @@ public final class WorldgenDataStage implements ExportStage {
 
         Map<String, GenerationUse> featureUses = new TreeMap<>();
         Map<String, GenerationUse> carverUses = new TreeMap<>();
+        var server = context.minecraft().getSingleplayerServer();
+        if (server != null) {
+            var access = server.registryAccess();
+            // In 1.18.2 events can add or remove holders without changing any pack JSON.
+            // Prefer the effective sets, including entries resolved from biome feature tags.
+            for (var entry : access.registryOrThrow(Registry.BIOME_REGISTRY).entrySet()) {
+                String id = entry.getKey().location().toString();
+                try {
+                    addLiveBiomeUses(access, id, entry.getValue(), featureUses, carverUses);
+                    biomeDefinitions.remove(id);
+                } catch (RuntimeException | LinkageError failure) {
+                    context.report().error(ID, "biome_generation:" + id, failure);
+                }
+            }
+        }
         addBiomeGenerationUses(biomeDefinitions, featureUses, carverUses);
         int consumedBiomeModifierCount = addBiomeModifierUses(
             context,
@@ -1233,6 +1269,29 @@ public final class WorldgenDataStage implements ExportStage {
         return null;
     }
 
+    static void addLiveBiomeUses(RegistryAccess access, String biomeId, Biome biome,
+                                 Map<String, GenerationUse> features, Map<String, GenerationUse> carvers) {
+        var settings = biome.getGenerationSettings();
+        var placed = access.registryOrThrow(Registry.PLACED_FEATURE_REGISTRY);
+        var stages = settings.features();
+        for (int index = 0; index < stages.size(); index++) {
+            String step = index < GENERATION_STEPS.size() ? GENERATION_STEPS.get(index) : null;
+            addLiveHolders(placed, stages.get(index), biomeId, step, features);
+        }
+        var configured = access.registryOrThrow(Registry.CONFIGURED_CARVER_REGISTRY);
+        for (var step : GenerationStep.Carving.values()) {
+            addLiveHolders(configured, settings.getCarvers(step), biomeId, step.getSerializedName(), carvers);
+        }
+    }
+
+    private static <T> void addLiveHolders(Registry<T> registry, Iterable<Holder<T>> holders, String biomeId,
+                                           String step, Map<String, GenerationUse> uses) {
+        for (var holder : holders) {
+            ResourceLocation id = holder.unwrapKey().map(key -> key.location()).orElseGet(() -> registry.getKey(holder.value()));
+            if (id != null) addResolvedBiomeUse(uses, id.toString(), biomeId, step);
+        }
+    }
+
     private static void addBiomeGenerationUses(
         Map<String, JsonElement> biomeDefinitions,
         Map<String, GenerationUse> featureUses,
@@ -1285,12 +1344,14 @@ public final class WorldgenDataStage implements ExportStage {
             if (id.startsWith("#")) {
                 continue;
             }
-            GenerationUse use = uses.computeIfAbsent(id, ignored -> new GenerationUse());
-            use.resolvedBiomeIds.add(biomeId);
-            if (step != null) {
-                use.generationSteps.add(step);
-            }
+            addResolvedBiomeUse(uses, id, biomeId, step);
         }
+    }
+
+    private static void addResolvedBiomeUse(Map<String, GenerationUse> uses, String id, String biomeId, String step) {
+        GenerationUse use = uses.computeIfAbsent(id, ignored -> new GenerationUse());
+        use.resolvedBiomeIds.add(biomeId);
+        if (step != null) use.generationSteps.add(step);
     }
 
     private static int addBiomeModifierUses(
@@ -1442,7 +1503,7 @@ public final class WorldgenDataStage implements ExportStage {
         json.add("configured_feature_definition_paths", paths);
     }
 
-    private static void addGenerationUse(JsonObject json, GenerationUse use) {
+    static void addGenerationUse(JsonObject json, GenerationUse use) {
         if (use == null) {
             use = new GenerationUse();
         }
@@ -1528,6 +1589,7 @@ public final class WorldgenDataStage implements ExportStage {
 
     private static boolean isTechnicalNaturalGenerationCategory(String category) {
         return !category.equals("biome")
+            && !category.equals("configured_structure_feature")
             && !category.equals("structure")
             && !category.equals("configured_feature")
             && !category.equals("placed_feature")
@@ -1629,11 +1691,14 @@ public final class WorldgenDataStage implements ExportStage {
         Map<String, DataFile> files,
         int omittedStructureTemplates
     ) throws Exception {
+        var server = context.minecraft().getSingleplayerServer();
+        var configured = server == null ? null : server.registryAccess()
+            .registry(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY).orElse(null);
         Map<String, IndexedObject> structures = indexedObjects(
-            registries.get("minecraft:worldgen/structure"),
-            runtimeDefinitions.get("minecraft:worldgen/structure"),
+            registries.get("minecraft:worldgen/configured_structure_feature"),
+            runtimeDefinitions.get("minecraft:worldgen/configured_structure_feature"),
             files,
-            "worldgen/structure"
+            "worldgen/configured_structure_feature"
         );
         Map<String, JsonArray> structureSetReferences = structureSetReferences(
             context,
@@ -1664,6 +1729,12 @@ public final class WorldgenDataStage implements ExportStage {
                 JsonObject summary = summarizeStructureDefinition(definition);
                 summary.entrySet().forEach(field -> json.add(field.getKey(), field.getValue()));
                 definitionCount++;
+            }
+            if (configured != null && !json.has("generation_step")) {
+                var structure = configured.get(entry.id);
+                if (structure != null && structure.feature.step() != null) {
+                    json.addProperty("generation_step", structure.feature.step().name().toLowerCase(java.util.Locale.ROOT));
+                }
             }
             JsonArray references = structureSetReferences.getOrDefault(entry.id.toString(), new JsonArray());
             JsonArray structureSetIds = new JsonArray();
@@ -1780,6 +1851,12 @@ public final class WorldgenDataStage implements ExportStage {
         copyField(object, summary, "step", "generation_step");
         copyField(object, summary, "terrain_adaptation", "terrain_adaptation");
         copyField(object, summary, "spawn_overrides", "spawn_overrides");
+        // ConfiguredStructureFeature nests its jigsaw settings under config.
+        if (object.has("config") && object.get("config").isJsonObject()) {
+            JsonObject config = object.getAsJsonObject("config");
+            copyField(config, summary, "start_pool", "start_pool");
+            copyField(config, summary, "size", "jigsaw_size");
+        }
         copyField(object, summary, "start_pool", "start_pool");
         copyField(object, summary, "start_jigsaw_name", "start_jigsaw_name");
         copyField(object, summary, "size", "jigsaw_size");
@@ -2338,7 +2415,7 @@ public final class WorldgenDataStage implements ExportStage {
         }
     }
 
-    private static final class GenerationUse {
+    static final class GenerationUse {
         private final Set<String> generationSteps = new TreeSet<>();
         private final Set<String> biomeSelectors = new TreeSet<>();
         private final Set<String> resolvedBiomeIds = new TreeSet<>();

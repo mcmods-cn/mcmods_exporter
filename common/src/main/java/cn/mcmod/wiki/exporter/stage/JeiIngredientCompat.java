@@ -9,7 +9,7 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.Optional;
 
-/** JEI 11 predates type UIDs and helper quantities. Use the same identities in all three collections. */
+/** JEI 9 predates type UIDs and helper quantities. Use the same identities in all three collections. */
 final class JeiIngredientCompat {
     private JeiIngredientCompat() {}
 
@@ -29,7 +29,7 @@ final class JeiIngredientCompat {
             json.addProperty("amount", item.getCount());
             return;
         }
-        // Forge and Fabric fluids and all four 1.19.2 Mekanism chemical stacks expose
+        // Forge and Fabric fluids and all four 1.18.2 Mekanism chemical stacks expose
         // getAmount(). Keep the original platform units (including Fabric droplets).
         if (read(ingredient, "getAmount") instanceof Number amount && amount.longValue() >= 0) {
             json.addProperty("amount", amount.longValue());

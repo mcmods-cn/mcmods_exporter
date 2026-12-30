@@ -1,8 +1,10 @@
 # Export contract validation
 
-This branch targets Minecraft 1.19.2 and Java 17. The reference builds
-use Fabric Loader 0.16.14 with Fabric API 0.77.0+1.19.2, or Forge 43.4.20.
-Both use Architectury 6.5.90 and JEI 11.6.0.1024. Follow the separate porting
+This branch targets Minecraft 1.18.2 and Java 17. The reference builds
+use Fabric Loader 0.16.14 with Fabric API 0.77.0+1.18.2 and JEI 10.2.1.1011,
+or Forge 40.3.12 with JEI 9.7.2.1001. Both use Architectury 4.12.94.
+JEI 9.7 ships only for Forge. The common tests use JEI's 1.18.2 common API,
+and the Forge build tests both layout modes against the 9.7 API classifier. Follow the separate porting
 guide for other Minecraft versions and loaders. [Build versions](../gradle.properties) · [Porting guide](version-porting.md)
 
 | Document | Current producer | Current schema validation | Prior format |
@@ -14,7 +16,7 @@ guide for other Minecraft versions and loaders. [Build versions](../gradle.prope
 | Natural generation | `mcmods-natural-generation/v2` | v2 normalized entries, partial data, and string category identifiers | v1 categories are not interpreted as v2 entries |
 | Loot tables | `mcmods-loot-tables/v2` | v2 definitions, missing counters and recursive pools | v1 is not interpreted as complete v2 pools |
 
-Each exported advancement carries a `rewards` field. Minecraft 1.19.2 writes
+Each exported advancement carries a `rewards` field. Minecraft 1.18.2 writes
 `null` for `AdvancementRewards.EMPTY` and an object for a reward definition.
 
 ## Build and contract checks
@@ -61,7 +63,7 @@ separate results. Preserve earlier failures and environment errors when rerunnin
 ## Validated source and artifacts
 
 The archived 1.20.1 evidence below applies to those commits and environments.
-For this branch, use the build versions above and a separate 1.19.2 game export.
+For this branch, use the build versions above and a separate 1.18.2 game export.
 
 The 2026-11-23 builds and development-client exports are tied to exporter
 source `5d058d38984c26ee1eb96cf29bdd92dc32617f4b`. A clean source archive

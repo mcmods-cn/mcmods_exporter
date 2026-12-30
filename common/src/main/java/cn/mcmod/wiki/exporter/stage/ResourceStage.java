@@ -21,6 +21,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +35,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -120,13 +120,18 @@ public final class ResourceStage implements ExportStage {
 
     private void copyResource(ExportContext context, PendingResource next) {
         try {
-            Optional<Resource> found = manager.getResource(next.id);
-            if (found.isEmpty()) {
+            Resource found;
+            try {
+                found = manager.getResource(next.id);
+            } catch (FileNotFoundException missing) {
                 context.report().addCount(ID, "missing_optional_dependencies", 1);
                 return;
             }
-            Path target = ExportPaths.resourceFile(context.root(), "assets", next.id);
-            ExportFiles.copy(target, found.get()::open);
+            Path target;
+            try (found) {
+                target = ExportPaths.resourceFile(context.root(), "assets", next.id);
+                ExportFiles.copy(target, found::getInputStream);
+            }
             long size = Files.size(target);
             String kind = kind(next.id.getPath());
             exported.put(next.id.toString(), new ExportedResource(next.id, target, kind, next.reason, size));
@@ -205,7 +210,7 @@ public final class ResourceStage implements ExportStage {
             for (BlockEntityTextureResolver.TextureReference reference :
                 BlockEntityTextureResolver.resolve(blockEntity, renderer)) {
                 ResourceLocation file = textureFile(reference.texture());
-                if (manager.getResource(file).isPresent()) {
+                if (manager.hasResource(file)) {
                     enqueue(file, "block_entity_texture");
                 }
             }
@@ -246,7 +251,7 @@ public final class ResourceStage implements ExportStage {
         }
         if (path.endsWith(".png")) {
             ResourceLocation metadata = new ResourceLocation(source.getNamespace(), source.getPath() + ".mcmeta");
-            if (manager.getResource(metadata).isPresent()) {
+            if (manager.hasResource(metadata)) {
                 enqueue(metadata, "texture_metadata");
             }
         }

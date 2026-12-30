@@ -10,7 +10,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.FolderPackResources;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
-import net.minecraft.server.packs.resources.Resource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,7 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
+import java.util.Collection;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -41,9 +40,9 @@ class LanguageStageTest {
             new FolderPackResources(base.toFile()), new FolderPackResources(top.toFile())
         )) {
             @Override
-            public Map<ResourceLocation, List<Resource>> listResourceStacks(String path, Predicate<ResourceLocation> filter) {
+            public Collection<ResourceLocation> listResources(String path, Predicate<String> filter) {
                 scans.incrementAndGet();
-                return super.listResourceStacks(path, filter);
+                return super.listResources(path, filter);
             }
         }) {
             ExportConfig config = ExportConfig.fromSystemProperties(dir, false, "aaa_target", ExportProfile.DATA);

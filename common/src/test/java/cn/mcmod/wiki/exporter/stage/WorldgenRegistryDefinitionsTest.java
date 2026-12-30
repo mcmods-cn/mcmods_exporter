@@ -4,6 +4,7 @@ import cn.mcmod.wiki.exporter.config.ExportConfig;
 import cn.mcmod.wiki.exporter.config.ExportProfile;
 import cn.mcmod.wiki.exporter.task.ExportContext;
 import cn.mcmod.wiki.exporter.task.ExportReport;
+import com.google.gson.JsonObject;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.Lifecycle;
 import net.minecraft.SharedConstants;
@@ -28,14 +29,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldgenRegistryDefinitionsTest {
     @Test
-    void includesAllNaturalGenerationCodecsOn1192() {
+    void includesAllNaturalGenerationCodecsOn1182() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var keys = new java.util.HashSet<ResourceKey<?>>();
         RegistryAccess.knownRegistries().forEach(type -> keys.add(type.key()));
         assertTrue(keys.containsAll(Set.of(Registry.BIOME_REGISTRY, Registry.CONFIGURED_FEATURE_REGISTRY,
-            Registry.PLACED_FEATURE_REGISTRY, Registry.STRUCTURE_REGISTRY, Registry.STRUCTURE_SET_REGISTRY)));
+            Registry.PLACED_FEATURE_REGISTRY, Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY, Registry.STRUCTURE_SET_REGISTRY)));
+        assertEquals("minecraft:worldgen/configured_structure_feature", Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY.location().toString());
         assertEquals("minecraft:dimension", Registry.LEVEL_STEM_REGISTRY.location().toString());
+    }
+
+    @Test
+    void liveBiomeTracksPlacedFeaturesAndCarversByGenerationStep() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var access = RegistryAccess.builtinCopy();
+        var plains = access.registryOrThrow(Registry.BIOME_REGISTRY).get(new ResourceLocation("minecraft:plains"));
+        var features = new java.util.TreeMap<String, WorldgenDataStage.GenerationUse>();
+        var carvers = new java.util.TreeMap<String, WorldgenDataStage.GenerationUse>();
+        WorldgenDataStage.addLiveBiomeUses(access, "fixture:plains", plains, features, carvers);
+        JsonObject ore = new JsonObject();
+        WorldgenDataStage.addGenerationUse(ore, features.get("minecraft:ore_diamond"));
+        assertEquals("underground_ores", ore.get("generation_step").getAsString());
+        assertEquals("fixture:plains", ore.getAsJsonArray("resolved_biome_ids").get(0).getAsString());
+        JsonObject cave = new JsonObject();
+        WorldgenDataStage.addGenerationUse(cave, carvers.get("minecraft:cave"));
+        assertEquals("air", cave.get("generation_step").getAsString());
     }
 
     @Test

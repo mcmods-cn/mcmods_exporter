@@ -39,6 +39,17 @@ class WorldgenDataStageTest {
     }
 
     @Test
+    void readsJigsawSettingsFromConfiguredStructureFeature() {
+        var summary = WorldgenDataStage.summarizeStructureDefinition(JsonParser.parseString("""
+            {"type":"minecraft:village", "config":{"start_pool":"minecraft:village/plains/town_centers","size":6},
+             "biomes":"#minecraft:has_structure/village_plains"}
+            """));
+        assertEquals("minecraft:village", summary.get("structure_type").getAsString());
+        assertEquals("minecraft:village/plains/town_centers", summary.get("start_pool").getAsString());
+        assertEquals(6, summary.get("jigsaw_size").getAsInt());
+    }
+
+    @Test
     void nestsStructureSetPlacementUnderReferencedTopLevelStructures() {
         JsonObject definition = JsonParser.parseString("""
             {

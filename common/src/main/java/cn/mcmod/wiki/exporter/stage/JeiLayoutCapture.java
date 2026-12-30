@@ -1,6 +1,7 @@
 package cn.mcmod.wiki.exporter.stage;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import mezz.jei.api.gui.IRecipeLayout;
 import mezz.jei.api.gui.builder.IIngredientAcceptor;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.builder.IRecipeSlotBuilder;
@@ -8,17 +9,20 @@ import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotTooltipCallback;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
-import mezz.jei.api.helpers.IPlatformFluidHelper;
+import mezz.jei.api.ingredients.IIngredientHelper;
 import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.ingredients.IIngredientType;
+import mezz.jei.api.ingredients.IIngredients;
 import mezz.jei.api.ingredients.ITypedIngredient;
+import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.category.IRecipeCategory;
-import mezz.jei.api.runtime.IIngredientManager;
+import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.material.Fluid;
 
@@ -32,22 +36,75 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
-/** JEI 11 has no empty display overrides. Keep the captured data and the drawing views separate. */
+/** Shared builder and slot store. Ingredient-free drawing never mutates the bindings. */
+@SuppressWarnings("removal")
 final class JeiLayoutCapture implements IRecipeLayoutBuilder {
-    private final IIngredientManager ingredients;
-    private final IPlatformFluidHelper<?> fluids;
+    private final IJeiRuntime runtime;
+    private final JeiPlatform platform;
     private final Consumer<Throwable> report;
     private final List<Slot> slots = new ArrayList<>();
     private boolean shapeless;
+    private boolean builderUsed;
 
-    JeiLayoutCapture(IIngredientManager ingredients, IPlatformFluidHelper<?> fluids, Consumer<Throwable> report) {
-        this.ingredients = ingredients;
-        this.fluids = fluids;
+    JeiLayoutCapture(IJeiRuntime runtime, JeiPlatform platform, Consumer<Throwable> report) {
+        this.runtime = runtime;
+        this.platform = platform;
         this.report = report;
     }
 
+    // Inspect erased interface descriptors, including Java's generated generic bridges.
+    // ClassValue also handles inherited overrides without pinning category classes.
+    private record Hooks(boolean builder, boolean legacy, boolean slotsDraw) {}
+    private static final ClassValue<Hooks> HOOKS = new ClassValue<>() {
+        @Override protected Hooks computeValue(Class<?> type) {
+            return new Hooks(
+                overrides(type, "setRecipe", IRecipeLayoutBuilder.class, Object.class, IFocusGroup.class)
+                    || overrides(type, "setRecipe", IRecipeLayoutBuilder.class, Object.class, List.class),
+                overrides(type, "setRecipe", IRecipeLayout.class, Object.class, IIngredients.class),
+                overrides(type, "draw", Object.class, IRecipeSlotsView.class, PoseStack.class, double.class, double.class)
+            );
+        }
+        private boolean overrides(Class<?> type, String name, Class<?>... parameters) {
+            try {
+                return type.getMethod(name, parameters).getDeclaringClass() != IRecipeCategory.class;
+            } catch (NoSuchMethodException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    };
+
+    static final IFocusGroup EMPTY_FOCUS = new IFocusGroup() {
+        @Override public boolean isEmpty() { return true; }
+        @Override public List<IFocus<?>> getAllFocuses() { return List.of(); }
+        @Override public Stream<IFocus<?>> getFocuses(RecipeIngredientRole role) { return Stream.empty(); }
+        @Override public <T> Stream<IFocus<T>> getFocuses(IIngredientType<T> type) { return Stream.empty(); }
+        @Override public <T> Stream<IFocus<T>> getFocuses(IIngredientType<T> type, RecipeIngredientRole role) {
+            return Stream.empty();
+        }
+    };
+
     <T> void capture(IRecipeCategory<T> category, T recipe, IFocusGroup focuses) {
-        category.setRecipe(this, recipe, focuses);
+        Hooks hooks = HOOKS.get(category.getClass());
+        if (hooks.builder || !hooks.legacy) {
+            try {
+                // JEI's default group overload dispatches to the transitional List<IFocus<?>> API.
+                category.setRecipe(this, recipe, focuses);
+                if (builderUsed || !hooks.legacy) return;
+            } catch (RuntimeException | LinkageError failure) {
+                if (!hooks.legacy) throw failure;
+                report.accept(failure);
+            }
+            // Some mixed categories only populate the builder for a subset of recipes.
+            slots.clear();
+            shapeless = false;
+        }
+        IIngredients values = new JeiLegacyIngredients();
+        category.setIngredients(recipe, values);
+        category.setRecipe(platform.legacy(this, focuses), recipe, values);
+    }
+
+    <T> IIngredientHelper<T> helper(IIngredientType<T> type) {
+        return runtime.getIngredientManager().getIngredientHelper(type);
     }
 
     List<Slot> slots() {
@@ -56,6 +113,7 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
 
     @Override
     public IRecipeSlotBuilder addSlot(RecipeIngredientRole role, int x, int y) {
+        builderUsed = true;
         Slot slot = new Slot(role, x, y);
         slots.add(slot);
         return slot;
@@ -63,6 +121,7 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
 
     @Override
     public IIngredientAcceptor<?> addInvisibleIngredients(RecipeIngredientRole role) {
+        builderUsed = true;
         // Lookup-only ingredients have no GUI bindings, as in JEI's InvisibleRecipeLayoutSlotSource.
         return new Slot(role, 0, 0);
     }
@@ -75,6 +134,11 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
     @Override
     public void createFocusLink(IIngredientAcceptor<?>... linked) {
         // An empty focus group leaves all linked alternatives in declaration order.
+    }
+
+    @Override
+    public void createFocusLink(IRecipeSlotBuilder... linked) {
+        // Older builder signature, also unfiltered.
     }
 
     @Override
@@ -108,7 +172,11 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
             }
             pose.pushPose();
             try {
-                category.draw(recipe, emptyView(), pose, -10000.0, -10000.0);
+                if (HOOKS.get(category.getClass()).slotsDraw) {
+                    category.draw(recipe, emptyView(), pose, -10000.0, -10000.0);
+                } else {
+                    category.draw(recipe, pose, -10000.0, -10000.0);
+                }
             } finally {
                 pose.popPose();
             }
@@ -135,10 +203,21 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
         }
     }
 
+    Slot legacySlot(RecipeIngredientRole role, int x, int y, int width, int height, int insetX, int insetY) {
+        Slot slot = new Slot(role, x, y);
+        slot.width = width;
+        slot.height = height;
+        slot.insetX = insetX;
+        slot.insetY = insetY;
+        slots.add(slot);
+        return slot;
+    }
+
     final class Slot implements IRecipeSlotBuilder {
         private final RecipeIngredientRole role;
         private final int x, y;
         private int width = 16, height = 16;
+        private int insetX, insetY;
         private String name;
         private Decoration background, overlay;
         private final List<ITypedIngredient<?>> alternatives = new ArrayList<>();
@@ -154,6 +233,19 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
         Rect2i rect() {
             // JEI's ingredient origin and renderer size exclude the independent decoration bounds.
             return new Rect2i(x, y, width, height);
+        }
+
+        Rect2i visualRect() {
+            return new Rect2i(x + insetX, y + insetY, width - 2 * insetX, height - 2 * insetY);
+        }
+
+        <T> void legacyRenderer(IIngredientType<T> type, IIngredientRenderer<T> renderer) {
+            renderers.put(type, renderer);
+        }
+
+        <T> void replace(IIngredientType<T> type, List<T> values) {
+            alternatives.clear();
+            if (values != null) addIngredients(type, values);
         }
 
         IRecipeSlotView view() {
@@ -176,6 +268,11 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
         public IRecipeSlotBuilder setOverlay(IDrawable drawable, int dx, int dy) {
             overlay = new Decoration(drawable, x + dx, y + dy);
             return this;
+        }
+
+        @Override
+        public IRecipeSlotBuilder setFluidRenderer(int capacity, boolean showCapacity, int width, int height) {
+            return setFluidRenderer((long) capacity, showCapacity, width, height);
         }
 
         @Override
@@ -207,9 +304,9 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
 
         @Override
         public <T> IRecipeSlotBuilder addIngredient(IIngredientType<T> type, T value) {
-            if (value != null) {
+            if (value != null && !(value instanceof ItemStack stack && stack.isEmpty())) {
                 try {
-                    ingredients.createTypedIngredient(type, value).ifPresent(alternatives::add);
+                    alternatives.add(runtime.createTypedIngredient(type, value));
                 } catch (Throwable failure) {
                     report.accept(failure);
                 }
@@ -222,7 +319,7 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
             for (Object value : values) {
                 if (value == null) continue;
                 try {
-                    ingredients.getIngredientTypeChecked(value).ifPresent(type -> addIngredient(type, value));
+                    addIngredient(runtime.getIngredientManager().getIngredientType(value), value);
                 } catch (Throwable failure) {
                     report.accept(failure);
                 }
@@ -238,16 +335,11 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
         @Override
         public IRecipeSlotBuilder addFluidStack(Fluid fluid, long amount, CompoundTag tag) {
             try {
-                addFluid(fluids, fluid, amount, tag);
+                platform.addFluid(runtime, this, fluid, amount, tag);
             } catch (Throwable failure) {
                 report.accept(failure);
             }
             return this;
-        }
-
-        private <T> void addFluid(IPlatformFluidHelper<T> helper, Fluid fluid, long amount, CompoundTag tag) {
-            T value = tag == null ? helper.create(fluid, amount) : helper.create(fluid, amount, tag);
-            addIngredient(helper.getFluidIngredientType(), value);
         }
 
         List<Component> tooltip(IRecipeSlotView view) {
@@ -270,7 +362,7 @@ final class JeiLayoutCapture implements IRecipeLayoutBuilder {
         @SuppressWarnings("unchecked")
         private <T> void appendTooltip(ITypedIngredient<T> value, List<Component> lines) {
             IIngredientRenderer<T> renderer = (IIngredientRenderer<T>) renderers.get(value.getType());
-            if (renderer == null) renderer = ingredients.getIngredientRenderer(value.getType());
+            if (renderer == null) renderer = runtime.getIngredientManager().getIngredientRenderer(value.getType());
             lines.addAll(renderer.getTooltip(value.getIngredient(), TooltipFlag.Default.NORMAL));
         }
     }

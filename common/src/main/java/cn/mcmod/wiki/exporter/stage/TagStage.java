@@ -27,7 +27,9 @@ public final class TagStage extends OnceStage {
         Map<String, Registry<?>> registries = new LinkedHashMap<>();
         Registry.REGISTRY.forEach(registry -> registries.put(registry.key().location().toString(), registry));
         if (context.minecraft().level != null) {
-            context.minecraft().level.registryAccess().registries()
+            var server = context.minecraft().getSingleplayerServer();
+            var access = server == null ? context.minecraft().level.registryAccess() : server.registryAccess();
+            access.registries()
                 .forEach(entry -> registries.put(entry.key().location().toString(), entry.value()));
         }
 

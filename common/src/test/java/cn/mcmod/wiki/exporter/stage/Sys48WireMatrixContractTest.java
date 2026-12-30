@@ -15,6 +15,7 @@ import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -253,10 +254,13 @@ class Sys48WireMatrixContractTest {
         assertEquals(nbt, ingredient.get("nbt_snbt").getAsString());
     }
 
+    @SuppressWarnings("removal")
     private record BoundaryCategory(RecipeType<Object> getRecipeType) implements IRecipeCategory<Object> {
-        @Override public Component getTitle() { return Component.literal("Declared writer boundary, not a running game"); }
-        @Override public int getWidth() { return 180; }
-        @Override public int getHeight() { return 90; }
+        @Override public Component getTitle() { return new TextComponent("Declared writer boundary, not a running game"); }
+        @Override public ResourceLocation getUid() { return getRecipeType.getUid(); }
+        @Override public Class<Object> getRecipeClass() { return Object.class; }
+        public int getWidth() { return 180; }
+        public int getHeight() { return 90; }
         @Override @SuppressWarnings("removal") public IDrawable getBackground() { throw new AssertionError("real GL fixture required"); }
         @Override public IDrawable getIcon() { throw new AssertionError("real GL fixture required"); }
         @Override public void setRecipe(IRecipeLayoutBuilder builder, Object recipe, IFocusGroup focuses) { throw new AssertionError("real JEI fixture required"); }

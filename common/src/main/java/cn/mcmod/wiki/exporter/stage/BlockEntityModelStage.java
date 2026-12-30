@@ -36,7 +36,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 
 /** Exports UV-complete meshes and source textures for specially rendered block entities. */
 public final class BlockEntityModelStage implements ExportStage {
@@ -275,12 +274,14 @@ public final class BlockEntityModelStage implements ExportStage {
         boolean sourceTextureUvs
     ) throws Exception {
         ResourceLocation resourceId = textureFile(reference.texture());
-        Optional<Resource> resource = context.minecraft().getResourceManager().getResource(resourceId);
-        if (resource.isEmpty()) {
+        var resources = context.minecraft().getResourceManager();
+        if (!resources.hasResource(resourceId)) {
             return null;
         }
         Path path = ExportPaths.resourceFile(context.root(), "assets", resourceId);
-        ExportFiles.copy(path, resource.get()::open);
+        try (Resource resource = resources.getResource(resourceId)) {
+            ExportFiles.copy(path, resource::getInputStream);
+        }
         JsonObject json = new JsonObject();
         json.addProperty("appearance", reference.appearance());
         json.addProperty("texture_id", reference.texture().toString());

@@ -2,7 +2,7 @@
 
 这是一个为百科网站批量建档准备数据的客户端 Mod。它在游戏内把运行时对象整理为稳定、精简的数据结构，并把当前生效资源和真实客户端渲染结果打包成 ZIP，避免上传后再反编译 Mod、猜测资源覆盖关系或重复做格式转换。
 
-当前构建支持 Minecraft 1.19.2、Java 17、Fabric 与 Forge。Fabric 需要 Fabric API，两端都需要 Architectury API 6.5.90+ 和 JEI 11.6.x。JEI 提供真实配方类别布局、非物品 Ingredient 和类别级 Recipe Catalyst。[构建版本](gradle.properties) · [历史发行验证](docs/contract-validation.md#validated-source-and-artifacts)
+当前构建支持 Minecraft 1.18.2、Java 17、Fabric 与 Forge。两端都需要 Architectury API 4.12.94。Forge 40.3.12 使用 JEI 9.7.2.1001。Fabric Loader 0.16.14 使用 Fabric API 0.77.0+1.18.2 和 JEI 10.2.1.1011。JEI 9.7 未发布 Fabric 版。JEI 提供真实配方类别布局、非物品 Ingredient 和类别级 Recipe Catalyst。[构建版本](gradle.properties) · [历史发行验证](docs/contract-validation.md#validated-source-and-artifacts)
 
 ## 已实现的内容
 
@@ -27,7 +27,7 @@
 
 ## 安装和手动导出
 
-1. 将与 Minecraft 1.19.2 及所选加载器匹配的导出器、JEI、Architectury API 放入实例的 `mods/`。Fabric 实例还需 Fabric API。
+1. 将与 Minecraft 1.18.2 及所选加载器匹配的导出器、JEI、Architectury API 放入实例的 `mods/`。Fabric 实例还需 Fabric API。
 2. 加载目标 Mod 及需要采集的资源包和数据包。如需其翻译，再启用 i18n 自动汉化更新 Mod。
 3. 进入一个单人世界或服务器，等待配方、进度与标签同步完成。
 4. 执行命令：
@@ -78,7 +78,7 @@
 
 首次运行会生成 `config/mcmods_exporter.properties`，可填写同名配置键。JVM `-D` 参数优先于配置文件。[配置文件与配方过滤规则](docs/recipe-type-export-policy.md)
 
-若要做到完全无人值守，可再使用 Minecraft 1.19.2 的游戏参数：
+若要做到完全无人值守，可再使用 Minecraft 1.18.2 的游戏参数：
 
 ```text
 --quickPlaySingleplayer ExportWorld

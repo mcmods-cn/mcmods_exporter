@@ -134,7 +134,7 @@ public final class OffscreenRenderer {
     }
 
     static Matrix4f guiProjection(int width, int height) {
-        // The 1.19.2 overload takes top before bottom. Only the viewport scales to physical pixels.
+        // The 1.18.2 overload takes top before bottom. Only the viewport scales to physical pixels.
         return Matrix4f.orthographic(0, width, 0, height, 1000, 21000);
     }
 

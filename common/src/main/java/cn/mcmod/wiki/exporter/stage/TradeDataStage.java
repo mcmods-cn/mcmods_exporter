@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.VillagerTrades;
@@ -17,6 +16,7 @@ import net.minecraft.world.item.trading.MerchantOffer;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Random;
 
 /**
  * Exports deterministic samples of code-registered villager trades. Minecraft
@@ -107,7 +107,7 @@ public final class TradeDataStage extends OnceStage {
                     for (int index = 0; index < listings.length; index++) {
                         try {
                             long seed = 31L * professionId.toString().hashCode() + 17L * level + index;
-                            MerchantOffer offer = listings[index].getOffer(trader, RandomSource.create(seed));
+                            MerchantOffer offer = listings[index].getOffer(trader, new Random(seed));
                             if (offer == null || (!selectedProfession && !containsTargetItem(context, offer))) {
                                 continue;
                             }

@@ -1,10 +1,9 @@
 package cn.mcmod.wiki.exporter.util;
 
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.ComponentContents;
-import net.minecraft.network.chat.contents.KeybindContents;
-import net.minecraft.network.chat.contents.LiteralContents;
-import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.chat.KeybindComponent;
+import net.minecraft.network.chat.TextComponent;
+import net.minecraft.network.chat.TranslatableComponent;
 
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -17,9 +16,9 @@ public final class ComponentLocalizer {
     }
 
     public static String localize(Component component, Map<String, String> translations) {
-        if (!(component.getContents() instanceof LiteralContents)
-            && !(component.getContents() instanceof KeybindContents)
-            && !(component.getContents() instanceof TranslatableContents)) {
+        if (!(component instanceof TextComponent)
+            && !(component instanceof KeybindComponent)
+            && !(component instanceof TranslatableComponent)) {
             return component.getString();
         }
         StringBuilder output = new StringBuilder(localizeContents(component, translations));
@@ -30,14 +29,13 @@ public final class ComponentLocalizer {
     }
 
     private static String localizeContents(Component component, Map<String, String> translations) {
-        ComponentContents contents = component.getContents();
-        if (contents instanceof LiteralContents literal) {
-            return literal.text();
+        if (component instanceof TextComponent literal) {
+            return literal.getText();
         }
-        if (contents instanceof KeybindContents keybind) {
+        if (component instanceof KeybindComponent keybind) {
             return translations.getOrDefault(keybind.getName(), keybind.getName());
         }
-        if (contents instanceof TranslatableContents translatable) {
+        if (component instanceof TranslatableComponent translatable) {
             String template = translations.get(translatable.getKey());
             if (template == null) {
                 template = translatable.getKey();

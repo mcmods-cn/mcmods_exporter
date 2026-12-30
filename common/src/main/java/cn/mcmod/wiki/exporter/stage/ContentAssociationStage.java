@@ -50,7 +50,7 @@ public final class ContentAssociationStage extends OnceStage {
             try {
                 ResourceLocation id = tabId(tab.getRecipeFolderName(), tab.getId());
                 NonNullList<ItemStack> contents = NonNullList.create();
-                // The 1.19.2 saved hotbar is personal client state. Its fillItemList always throws.
+                // The 1.18.2 saved hotbar is personal client state. Its fillItemList always throws.
                 if (tab != CreativeModeTab.TAB_HOTBAR) tab.fillItemList(contents);
                 boolean selectedTab = context.matches(id);
                 List<ItemStack> visibleItems = new ArrayList<>();

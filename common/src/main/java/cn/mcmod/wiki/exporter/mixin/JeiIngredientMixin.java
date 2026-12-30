@@ -10,7 +10,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Extra guard for ingredient drawables embedded in a category's own draw method. */
 @Pseudo
 @Mixin(targets = {
+    "mezz.jei.gui.elements.DrawableIngredient",
+    "mezz.jei.plugins.vanilla.ingredients.item.ItemStackRenderer",
+    "mezz.jei.forge.plugins.forge.ingredients.fluid.FluidStackRenderer",
     "mezz.jei.common.gui.elements.DrawableIngredient",
+    "mezz.jei.common.render.FluidTankRenderer",
+    "mezz.jei.common.render.ItemStackRenderer",
     "mezz.jei.library.render.FluidTankRenderer",
     "mezz.jei.library.render.ItemStackRenderer"
 }, remap = false)

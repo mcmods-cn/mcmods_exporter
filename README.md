@@ -4,7 +4,14 @@
 
 ## 安装与导出
 
-使用 **Java 17、Minecraft 1.19.2**，安装对应加载器的发布 JAR、Architectury API、JEI，Fabric 另需 Fabric API。构建使用 Fabric Loader 0.16.14、Fabric API 0.77.0+1.19.2 或 Forge 43.4.20，以及 Architectury 6.5.90、JEI 11.6.0.1024。[构建版本](gradle.properties)
+使用 **Java 17、Minecraft 1.18.2** 和 Architectury API 4.12.94。请按加载器选择导出器和 JEI。
+
+| 加载器 | 构建版本 | JEI |
+| --- | --- | --- |
+| Forge | 40.3.12 | 9.7.2.1001 |
+| Fabric | Loader 0.16.14、Fabric API 0.77.0+1.18.2 | 10.2.1.1011 |
+
+JEI 9.7 仅发布了 Forge 版。两个加载器都支持新旧两套配方布局接口。[构建版本](gradle.properties)
 
 进入世界，等到配方、标签和 JEI 可用后执行 `/mcmods_export <目标MODID> all`。可用 `/mcmods_export status` 查看进度，`/mcmods_export cancel` 取消。默认产物在游戏目录的 `mcmods-export/`，多命名空间全量模式供离线使用。[安装、参数与输出说明](README.zh-CN.md) · [English build and validation](docs/contract-validation.md)
 

@@ -162,7 +162,7 @@ public final class JeiIngredientStage implements ExportStage {
 
         JsonArray tags = new JsonArray();
         try {
-            helper.getTagStream(ingredient).sorted().forEach(tag -> tags.add(tag.toString()));
+            helper.getTags(ingredient).stream().sorted().forEach(tag -> tags.add(tag.toString()));
         } catch (Throwable failure) {
             ExportReport.rethrowFatal(failure);
         }
