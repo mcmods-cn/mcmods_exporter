@@ -7,3 +7,6 @@ run/
 **/logs/
 *.iml
 .idea/
+
+__pycache__/
+*.py[cod]
