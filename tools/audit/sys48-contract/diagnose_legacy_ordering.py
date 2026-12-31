@@ -24,8 +24,10 @@ def unique(pairs):
 
 
 def fingerprint(value):
+    # Windows lstat and fstat may report creation vs. change time for ctime.
+    stamp = getattr(value, 'st_birthtime_ns', value.st_ctime_ns) if os.name == 'nt' else value.st_ctime_ns
     return (value.st_dev, value.st_ino, value.st_uid, value.st_gid, value.st_mode,
-            value.st_nlink, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+            value.st_nlink, value.st_size, value.st_mtime_ns, stamp)
 
 
 def hash_file(stream):
@@ -40,7 +42,11 @@ def hash_file(stream):
 
 def diagnose(path):
     before = path.lstat();need(stat.S_ISREG(before.st_mode) and before.st_size <= 256 << 20, 'BOUNDED_REGULAR_ZIP_REQUIRED')
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    # Windows exposes reparse points via lstat instead of O_NOFOLLOW.
+    # Compare the actual handle to the pre-open identity before reading.
+    if os.name == 'nt':
+        need(not before.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT, 'BOUNDED_REGULAR_ZIP_REQUIRED')
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
     counts = {name: collections.Counter() for name in ('index_recipe_summaries', 'recipe_collection_bindings')}
     documents = collections.Counter()
     with os.fdopen(descriptor, 'rb') as stream:

@@ -45,7 +45,27 @@ def export_document(root, relative):
     return load(path)
 
 
-def validate_jei_collections(category, templates, recipes):
+def indexed_layouts(index):
+    require(index["category_count"] == len(index["categories"]), "Category count mismatch")
+    require(index["recipe_count"] == len(index["recipes"]), "Recipe index count mismatch")
+    by_type = {category["recipe_type_id"]: {} for category in index["categories"]}
+    require(len(by_type) == index["category_count"], "Duplicate recipe type")
+    for row in index["recipes"]:
+        rows = by_type[row["recipe_type_id"]]
+        require(row["recipe_key"] not in rows, "Duplicate recipe key")
+        expected = {"shaped": True, "shapeless": False}.get(row["layout_kind"])
+        require("ordered" in row and row["ordered"] is expected, "Missing or inconsistent ordered field")
+        rows[row["recipe_key"]] = row
+    for category in index["categories"]:
+        rows = by_type[category["recipe_type_id"]]
+        require(len(rows) == category["exported_recipe_count"], "Indexed recipe count mismatch")
+        require(category["catalyst_count"] == len(category["catalysts"]), "Catalyst count mismatch")
+    require(index["layout_sample_count"] == sum(row["layout_available"] for row in index["recipes"]),
+            "Layout count must match available indexed layouts")
+    return by_type
+
+
+def validate_jei_collections(category, templates, recipes, summaries=None):
     """Join the category's two v2 documents using producer IDs, never array positions."""
     for collection in (templates, recipes):
         require(collection["recipe_type_id"] == category["recipe_type_id"], "Collection recipe type disagrees with category")
@@ -53,7 +73,17 @@ def validate_jei_collections(category, templates, recipes):
                 collection.get("recipes_omitted") == category["recipes_omitted"], "Collection omission policy disagrees with v7 index")
     require(recipes["template_collection"] == category["template_collection"], "Bindings reference a different template collection")
     require(category["template_count"] == templates["template_count"] == len(templates["templates"]), "Template count mismatch")
-    require(category["exported_recipe_count"] == recipes["count"] == len(recipes["recipes"]), "Exported recipe count mismatch")
+    expected = category["exported_recipe_count"]
+    if summaries is not None:
+        expected = sum(row["layout_available"] for row in summaries.values())
+        require(len({row["recipe_key"] for row in recipes["recipes"]}) == expected, "Layout binding key count mismatch")
+        for row in recipes["recipes"]:
+            summary = summaries[row["recipe_key"]]
+            require(summary["layout_available"], "Binding present without a layout")
+            for field in ("recipe_id", "recipe_id_source", "recipe_id_canonical", "origin_kind", "source_mod_id",
+                          "source_mod_id_source", "source_mod_version", "template_id", "layout_kind", "ordered"):
+                require(row[field] == summary[field], "Recipe metadata disagrees with category index")
+    require(expected == recipes["count"] == len(recipes["recipes"]), "Exported binding count mismatch")
     require(not category["recipes_omitted"] or not recipes["recipes"], "Template-only category contains recipe bindings")
 
     slots_by_template = {}
@@ -243,7 +273,10 @@ def main():
     record("jei-v2:reject-fractional-item-count", rejects_fractional_count)
 
     category = load(ROOT / "schema/fixtures/jei-categories-v7.json")["categories"][0]
-    record("jei-v7:category-to-template-to-bindings", lambda: validate_jei_collections(category, template, recipes))
+    record("jei-v7:category-to-template-to-bindings", lambda: validate_jei_collections(
+        category, template, recipes, indexed_layouts(load(ROOT / "schema/fixtures/jei-categories-v7.json"))[category["recipe_type_id"]]))
+    record("jei-v7:templates-only-count", lambda: indexed_layouts(
+        load(ROOT / "schema/fixtures/jei-categories-v7-templates-only.json")))
 
     def rejects_dangling_slot():
         invalid = copy.deepcopy(recipes)
@@ -283,12 +316,13 @@ def main():
     if export_root:
         def validate_actual_collections():
             categories = export_document(export_root, "recipes/jei/categories.json")
+            summaries = indexed_layouts(categories)
             for category in categories["categories"]:
                 templates = export_document(export_root, category["template_collection"])
                 bindings = export_document(export_root, category["recipe_collection"])
                 template_schema.validate(templates)
                 recipe_schema.validate(bindings)
-                validate_jei_collections(category, templates, bindings)
+                validate_jei_collections(category, templates, bindings, summaries[category["recipe_type_id"]])
 
         record("jei:actual-game-referenced-template-and-binding-collections", validate_actual_collections)
         record("manifest:actual-game-schema", lambda: Draft202012Validator(
